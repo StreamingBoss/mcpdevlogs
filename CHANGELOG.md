@@ -1,0 +1,60 @@
+# Changelog
+
+All notable changes to **DevLogs MCP** are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+Versioning follows [Semantic Versioning](https://semver.org/).
+
+---
+
+## [Unreleased]
+
+### Added
+- **`get_screen_screenshot`** MCP tool — captures the full screen (or a specific
+  display) as a PNG image using the OS native tool. Works on macOS, Linux, and
+  Windows with zero additional runtime dependencies beyond `screenshot-desktop`.
+- **`get_screenshot_info`** MCP tool — reports platform, which OS tool will be
+  used, and whether capture is available (useful for headless Linux CI detection).
+- **`.github/copilot-instructions.md`** — persistent Copilot Agent instructions
+  describing all MCP tools and when to invoke them automatically, so Copilot
+  reaches for logs and screenshots without being explicitly asked.
+- `McpContentBlock` union type in `mcpServer.ts` enabling mixed text + image
+  responses from a single tool call.
+- `src/test/screenshotter.test.ts` — test suite for platform detection,
+  availability check, PNG header validation, temp file cleanup, and MCP
+  content block shape. Capture tests are skipped automatically in headless CI.
+
+### Changed
+- `executeTool()` is now `async` and returns `McpContentBlock[]` instead of
+  `string`, enabling image responses alongside text.
+- `handleRpc()` is now `async` to await `executeTool()`.
+- Test timeout raised to 15 s to accommodate screen capture on slow machines.
+
+---
+
+## [0.1.0] — 2026-04-13
+
+### Added
+- **`logStore`** — in-memory ring-buffer storing up to 2000 log entries
+  (configurable).  Supports filtering by source, channel, level, substring /
+  regex, and time range.
+- **`logCollector`** — monkey-patches `vscode.window.createOutputChannel`
+  and the Node.js `console` object to capture logs with zero changes to
+  calling code.
+- **`mcpServer`** — HTTP/SSE server implementing the MCP 2024-11-05
+  protocol.  Exposes five tools: `get_logs`, `get_log_tail`,
+  `get_log_summary`, `clear_logs`, `list_channels`.
+- **`webviewBridge`** — browser-side injection script that forwards
+  `console.*` calls and unhandled errors from webview panels to the store
+  via `postMessage`.
+- Status bar item showing server state with one-click access to the Claude
+  Desktop config snippet.
+- Commands: `Start Server`, `Stop Server`, `Show Claude Desktop Config`,
+  `Clear Log Buffer`.
+- Settings: `port`, `maxLogEntries`, `captureOutputChannels`,
+  `captureExtensionHost`, `autoStart`.
+- Unit test suite (Mocha) covering `logStore`, `logCollector`, and
+  `mcpServer` without requiring a VS Code instance.
+- VS Code integration test suite (`vscode-test`) covering activation,
+  command registration, and Output channel interception.
+- `docs/ARCHITECTURE.md` — internal design documentation.
+- `docs/CONTRIBUTING.md` — contributor guide.

@@ -1,0 +1,24 @@
+# Source TypeScript — compiled JS lives in out/
+src/**
+
+# Test files — not needed at runtime
+src/test/**
+out/test/**
+
+# Config and tooling — not needed at runtime
+.vscode/**
+.github/**
+docs/**
+node_modules/**
+
+# Dev artefacts
+.eslintrc*
+eslint.config.*
+tsconfig.json
+*.map
+*.vsix
+
+# Docs that don't belong in the package
+CHANGELOG.md
+CONTRIBUTING.md
+docs/
