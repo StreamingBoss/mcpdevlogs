@@ -72,8 +72,8 @@ const CONSOLE_LEVELS: Array<[string, store.LogLevel]> = [
 
 function patchConsole(): void {
   for (const [method, level] of CONSOLE_LEVELS) {
-    _originalConsole[method] = (console as Record<string, unknown>)[method] as Function;
-    (console as Record<string, unknown>)[method] = (...args: unknown[]) => {
+    _originalConsole[method] = (console as unknown as Record<string, Function>)[method];
+    (console as unknown as Record<string, Function>)[method] = (...args: unknown[]) => {
       const message = args.map(formatArg).join(' ');
       store.push('extension-host', level, message, 'ExtensionHost');
       _originalConsole[method]!(...args);
@@ -84,7 +84,7 @@ function patchConsole(): void {
 function restoreConsole(): void {
   for (const [method] of CONSOLE_LEVELS) {
     if (_originalConsole[method]) {
-      (console as Record<string, unknown>)[method] = _originalConsole[method];
+      (console as unknown as Record<string, Function>)[method] = _originalConsole[method] as Function;
     }
   }
   _originalConsole = {};

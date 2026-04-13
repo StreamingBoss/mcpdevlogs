@@ -3,14 +3,14 @@
   "displayName": "DevLogs MCP",
   "description": "Expose VS Code logs (Output channels, Extension Host, Webview) to Claude and other MCP-compatible AI assistants — no more copy-pasting from DevTools.",
   "version": "0.1.0",
-  "publisher": "your-publisher-id",
+  "publisher": "ottdebug",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/your-org/devlogs-mcp"
+    "url": "https://github.com/ottdebug/devlogs-mcp"
   },
   "bugs": {
-    "url": "https://github.com/your-org/devlogs-mcp/issues"
+    "url": "https://github.com/ottdebug/devlogs-mcp/issues"
   },
   "engines": { "vscode": "^1.85.0" },
   "categories": ["Other", "Debuggers"],
