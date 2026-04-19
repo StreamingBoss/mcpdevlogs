@@ -68,7 +68,7 @@
     "test:watch":         "mocha --watch --require ts-node/register 'src/test/!(extension|runTests).test.ts'",
     "test:extension":     "npm run compile && node ./out/test/runTests.js",
     "test:all":           "npm test && npm run test:extension",
-    "package":            "vsce package",
+    "package":            "vsce package --baseContentUrl https://codeberg.org/FreeTools/mcpdevlogs/raw/branch/main",
     "publish":            "vsce publish"
   },
   "devDependencies": {

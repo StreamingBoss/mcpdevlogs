@@ -67,7 +67,7 @@ jobs:
           fi
 
       - name: Package extension (.vsix)
-        run: npx vsce package --no-dependencies -o devlogs-mcp-${{ steps.version.outputs.VERSION }}.vsix
+        run: npx vsce package --no-dependencies --baseContentUrl https://codeberg.org/FreeTools/mcpdevlogs/raw/branch/main -o devlogs-mcp-${{ steps.version.outputs.VERSION }}.vsix
 
       - name: Upload .vsix as workflow artifact
         uses: actions/upload-artifact@v4
