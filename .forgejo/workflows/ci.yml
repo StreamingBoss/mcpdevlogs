@@ -2,10 +2,10 @@ name: CI
 
 on:
   push:
-    branches: ["main"]
+    branches-ignore: ["noci*"]
     tags: ["v*"]
   pull_request:
-    branches: ["main"]
+    branches-ignore: ["noci*"]
 
 jobs:
   ci:
