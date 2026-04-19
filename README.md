@@ -2,6 +2,8 @@
 
 > Give your AI assistant direct access to VS Code logs — no more copy-pasting from DevTools.
 
+Disclaimer: This is an early prototype, not a polished product. The API and features may change based on feedback and use cases. The documentation was mostly written by a LLM, so may not be accurate. Contributions are welcome!
+
 DevLogs MCP is a VS Code extension that captures logs from **Output channels**, the **Extension Host**, and **Webview panels**, then exposes them as tools via the [Model Context Protocol (MCP)](https://modelcontextprotocol.io/). Your AI assistant can query your logs directly during a conversation.
 
 ---
@@ -147,12 +149,12 @@ On **Linux** without a display server (headless CI), `get_screenshot_info` will 
 
 ### Example prompts
 
-- *"Show me the last 20 errors from my MPEG-DASH output channel"*
+- *"Show me the last 20 errors from my project output channel"*
 - *"Summarise what changed in the logs since I last asked"*
 - *"Are there any unhandled promise rejections in the webview?"*
 - *"What warnings appeared in the Extension Host in the last 5 minutes?"*
 - *"Take a screenshot — I want you to see what the player looks like right now"*
-- *"My DASH stream stalled — grab a screenshot and check the logs"*
+- *"My project stalled — grab a screenshot and check the logs"*
 
 ---
 
@@ -172,7 +174,7 @@ panel.webview.html = html;
 context.subscriptions.push(registerWebviewPanel(panel, 'my-panel-id'));
 ```
 
-After this, `console.error('DASH stall')` inside the webview appears in the MCP log store
+After this, `console.error('project stall')` inside the webview appears in the MCP log store
 under source `webview`, channel `my-panel-id`, and is queryable by any connected AI.
 
 ---
