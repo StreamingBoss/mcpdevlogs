@@ -1,0 +1,45 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    // ── Run the extension in a new VS Code window ──────────────────────────
+    {
+      "name": "Run Extension",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": ["--extensionDevelopmentPath=${workspaceFolder}"],
+      "outFiles": ["${workspaceFolder}/out/**/*.js"],
+      "preLaunchTask": "npm: watch",
+      "sourceMaps": true
+    },
+    // ── Run the plain-Node unit tests (logStore, logCollector, mcpServer) ──
+    {
+      "name": "Unit Tests",
+      "type": "node",
+      "request": "launch",
+      "program": "${workspaceFolder}/node_modules/.bin/mocha",
+      "args": [
+        "--require", "ts-node/register",
+        "--timeout", "10000",
+        "src/test/logStore.test.ts",
+        "src/test/logCollector.test.ts",
+        "src/test/mcpServer.test.ts"
+      ],
+      "env": { "TS_NODE_PROJECT": "${workspaceFolder}/tsconfig.json" },
+      "internalConsoleOptions": "openOnSessionStart",
+      "preLaunchTask": "npm: compile"
+    },
+    // ── Run the VS Code extension integration tests ────────────────────────
+    {
+      "name": "Extension Tests",
+      "type": "extensionHost",
+      "request": "launch",
+      "args": [
+        "--extensionDevelopmentPath=${workspaceFolder}",
+        "--extensionTestsPath=${workspaceFolder}/out/test/index"
+      ],
+      "outFiles": ["${workspaceFolder}/out/**/*.js"],
+      "preLaunchTask": "npm: compile",
+      "sourceMaps": true
+    }
+  ]
+}

@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+    branches-ignore: ["noci*"]
+    tags: ["v*"]
+  pull_request:
+    branches-ignore: ["noci*"]
+
+jobs:
+  ci:
+    name: Lint, compile & unit test
+    runs-on: medium@actions-tiny.aburayama.m.codeberg.org
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Compile
+        run: npm run compile
+
+      - name: Unit tests
+        run: npm test
+
+  release:
+    name: Package & release
+    runs-on: medium@actions-tiny.aburayama.m.codeberg.org
+    needs: ci
+    if: startsWith(github.ref, 'refs/tags/v')
+
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Derive version from tag
+        id: version
+        run: echo "VERSION=${GITHUB_REF_NAME#v}" >> $GITHUB_OUTPUT
+
+      - name: Assert tag matches package.json version
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [ "$PKG_VERSION" != "${{ steps.version.outputs.VERSION }}" ]; then
+            echo "ERROR: package.json version ($PKG_VERSION) != tag (${{ steps.version.outputs.VERSION }})"
+            exit 1
+          fi
+
+      - name: Package extension (.vsix)
+        run: npx vsce package --no-dependencies --baseContentUrl https://codeberg.org/FreeTools/mcpdevlogs/raw/branch/main -o devlogs-mcp-${{ steps.version.outputs.VERSION }}.vsix
+
+      - name: Upload .vsix as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: devlogs-mcp-${{ steps.version.outputs.VERSION }}-vsix
+          path: devlogs-mcp-${{ steps.version.outputs.VERSION }}.vsix
+          retention-days: 90
+
+      - name: Create Forgejo release and attach .vsix
+        uses: softprops/action-gh-release@v2
+        with:
+          files: devlogs-mcp-${{ steps.version.outputs.VERSION }}.vsix
+          generate_release_notes: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
