@@ -9,6 +9,20 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 ## [Unreleased]
 
 ### Added
+- **OAuth 2.0 server** built into `mcpServer` so that Claude Code (VS Code extension) can authenticate against the local server without external infrastructure. The flow uses dynamic client registration (RFC 7591) and immediately issues tokens — no real user login required for a local dev tool.
+  - `GET /.well-known/oauth-protected-resource` — RFC 9728 resource metadata (also matches the `/sse` sub-path the client probes).
+  - `GET /.well-known/oauth-authorization-server` — RFC 8414 authorization server metadata.
+  - `POST /oauth/register` — dynamic client registration; echoes `redirect_uris` back as required by the MCP SDK validator.
+  - `GET /oauth/authorize` — immediately redirects with an auth code (no login UI needed for localhost).
+  - `POST /oauth/token` — exchanges the code for a bearer token.
+- **Streamable HTTP transport** (`POST /mcp` and `POST /sse`) — supports the MCP 2025-03-26 streamable-HTTP transport used by the Claude Code VS Code extension. Responds with plain JSON or `text/event-stream` depending on the client's `Accept` header.
+- Debug file logger (`/tmp/devlogs-mcp-debug.log`) active during development to surface incoming requests without requiring the VS Code Developer Tools console.
+
+### Fixed
+- `sendSseEvent` was JSON-stringifying the `endpoint` URL string, producing a double-quoted value (e.g. `"/message?clientId=1"`). The MCP SSE spec requires the raw URI; clients were literally POSTing to `%22/message%22`. Now plain strings are written without extra quoting.
+- 404 responses now return `application/json` instead of plain text, preventing JSON parse errors in clients that expect an RFC 6749-style error body.
+
+### Added
 - **`get_screen_screenshot`** MCP tool — captures the full screen (or a specific
   display) as a PNG image using the OS native tool. Works on macOS, Linux, and
   Windows with zero additional runtime dependencies beyond `screenshot-desktop`.

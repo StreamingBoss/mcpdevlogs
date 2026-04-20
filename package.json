@@ -2,7 +2,7 @@
   "name": "devlogs-mcp",
   "displayName": "DevLogs MCP",
   "description": "Expose VS Code logs (Output channels, Extension Host, Webview) to Claude and other MCP-compatible AI assistants — no more copy-pasting from DevTools.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "FreeTools",
   "license": "MIT",
   "repository": {

@@ -104,6 +104,36 @@ Copilot will call `get_logs` or `get_log_summary` automatically when your questi
 
 ---
 
+### Claude Code (VS Code extension)
+
+The Claude Code extension supports MCP servers directly — no Claude Desktop required.
+
+**1. Create or edit `.mcp.json`** in your workspace root:
+
+```json
+{
+  "mcpServers": {
+    "devlogs-mcp": {
+      "type": "sse",
+      "url": "http://127.0.0.1:3939/sse"
+    }
+  }
+}
+```
+
+**2. Authenticate once**
+
+The first time Claude Code connects it will open a browser window and ask you to click **Authenticate**. Because the server is local, the auth flow completes immediately — no credentials are entered. This uses the OAuth 2.0 flow built into the server (dynamic client registration + automatic token issuance).
+
+**3. Use it in chat**
+
+The tools appear automatically. Ask Claude Code:
+*"Are there any errors in my VS Code logs?"*
+
+> **Note:** Requires Claude Code extension ≥ 2.1 and a workspace with `.mcp.json` present.
+
+---
+
 ### Claude (claude.ai — browser)
 
 The claude.ai web interface supports MCP via the **Claude Desktop connector** — the browser tab delegates tool calls to your locally running Claude Desktop app, which in turn calls our server.
@@ -140,12 +170,15 @@ The claude.ai web interface supports MCP via the **Claude Desktop connector** �
 | OS | Tool used |
 |----|-----------|
 | macOS | `screencapture` (built-in) |
-| Linux | `scrot`, `gnome-screenshot`, or ImageMagick `import` (first found) |
+| Linux (native) | `scrot`, `gnome-screenshot`, or ImageMagick `import` (first found) |
+| Linux (WSL) | `powershell.exe` on the Windows host — captures the real Windows desktop |
 | Windows | PowerShell + .NET `System.Windows.Forms` |
 
 On **macOS 10.15+** the process needs the *Screen Recording* permission. VS Code will have this if you have ever shared your screen from it — otherwise macOS will prompt on first use.
 
-On **Linux** without a display server (headless CI), `get_screenshot_info` will tell you the capture is unavailable before you attempt it.
+On **Linux (native)** without a display server (headless CI), `get_screenshot_info` will tell you the capture is unavailable before you attempt it.
+
+On **WSL**, the extension detects WSL automatically (via `WSL_DISTRO_NAME` or `/proc/version`) and captures via `powershell.exe` rather than a Linux tool. This is necessary because VS Code renders on the Windows desktop — Linux tools like `scrot` can only see the WSL-side X display (if any), not the VS Code window. The capture is DPI-aware, so 4K monitors at 150% scaling return physical pixels (e.g. 3840×2160) rather than logical ones.
 
 ### Example prompts
 
@@ -204,6 +237,9 @@ under source `webview`, channel `my-panel-id`, and is queryable by any connected
 
 ## Troubleshooting
 
+**Claude Code shows "SDK auth failed" or "Error POSTing to endpoint"**
+Make sure you are running extension version ≥ 0.2.0 — earlier builds did not include the OAuth server. After updating, reload the VS Code window (`Ctrl+Shift+P` → *Developer: Reload Window*) and click **Reconnect** in the MCP servers panel.
+
 **Status bar shows `⊕ MCP error`**
 Port 3939 is already in use. Change `devlogsMcp.port` in settings to another value (e.g. `3940`) and update your AI config to match.
 
@@ -219,8 +255,11 @@ Confirm you called both `getInjectionScript()` in the HTML *and* `registerWebvie
 **`get_screen_screenshot` fails on macOS**
 Go to *System Settings → Privacy & Security → Screen Recording* and enable it for VS Code (or your terminal if running the extension in development).
 
-**`get_screen_screenshot` fails on Linux**
+**`get_screen_screenshot` fails on Linux (native)**
 Run `get_screenshot_info` first. If it says no tool is available, install scrot: `sudo apt install scrot`. On a headless machine the capture is not possible by design.
+
+**`get_screen_screenshot` fails on WSL**
+The extension expects `powershell.exe` to be on the WSL PATH. On a standard WSL2 install it is at `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe` and is symlinked into PATH automatically. If `get_screenshot_info` reports it unavailable, check that `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/` is in your `$PATH`, or that Windows PowerShell is installed on the host.
 
 ---
 

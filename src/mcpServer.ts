@@ -5,8 +5,15 @@
 // MCP spec: https://modelcontextprotocol.io/specification
 
 import * as http from 'http';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
 import * as store from './logStore';
 import { captureScreen, checkAvailability } from './screenshotter';
+
+const DEBUG_LOG = '/tmp/devlogs-mcp-debug.log';
+function dlog(msg: string) {
+  try { fs.appendFileSync(DEBUG_LOG, `${new Date().toISOString()} ${msg}\n`); } catch {}
+}
 
 // ─── MCP Types (minimal subset) ──────────────────────────────────────────────
 
@@ -260,6 +267,11 @@ async function handleRpc(req: McpRequest): Promise<McpResponse> {
   }
 }
 
+// ─── OAuth state (local-only, no real auth) ───────────────────────────────────
+
+const _oauthCodes:  Map<string, string> = new Map(); // code → clientId
+const _oauthTokens: Set<string>         = new Set();
+
 // ─── SSE client management ────────────────────────────────────────────────────
 
 interface SseClient {
@@ -272,7 +284,8 @@ let _clientCounter = 0;
 
 function sendSseEvent(client: SseClient, event: string, data: unknown) {
   try {
-    client.res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    const payload = typeof data === 'string' ? data : JSON.stringify(data);
+    client.res.write(`event: ${event}\ndata: ${payload}\n\n`);
   } catch {
     _clients.delete(client.id);
   }
@@ -297,6 +310,37 @@ export function startServer(port: number): Promise<void> {
       }
 
       const url = new URL(req.url ?? '/', `http://localhost:${port}`);
+      dlog(`${req.method} ${url.pathname}${url.search} accept=${req.headers['accept'] ?? ''} ct=${req.headers['content-type'] ?? ''} auth=${req.headers['authorization'] ? 'yes' : 'no'}`);
+
+      // ── Streamable HTTP transport (MCP 2025-03-26) ───────────────────────
+      // Claude Code VSCode uses POST /mcp (or POST /sse) with Accept: text/event-stream
+      if (req.method === 'POST' && (url.pathname === '/mcp' || url.pathname === '/sse')) {
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', async () => {
+          try {
+            const rpcReq: McpRequest = JSON.parse(body);
+            const rpcRes = await handleRpc(rpcReq);
+            const accept = req.headers['accept'] ?? '';
+            if (accept.includes('text/event-stream')) {
+              res.writeHead(200, {
+                'Content-Type':  'text/event-stream',
+                'Cache-Control': 'no-cache',
+                'Connection':    'keep-alive',
+              });
+              res.write(`event: message\ndata: ${JSON.stringify(rpcRes)}\n\n`);
+              res.end();
+            } else {
+              res.writeHead(200, { 'Content-Type': 'application/json' });
+              res.end(JSON.stringify(rpcRes));
+            }
+          } catch (err) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: String(err) }));
+          }
+        });
+        return;
+      }
 
       // ── SSE endpoint: Claude Desktop subscribes here ──────────────────────
       if (req.method === 'GET' && url.pathname === '/sse') {
@@ -357,8 +401,97 @@ export function startServer(port: number): Promise<void> {
         return;
       }
 
-      res.writeHead(404);
-      res.end('Not found');
+      // ── OAuth protected resource metadata (RFC 9728) ─────────────────────
+      if (req.method === 'GET' && url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
+        const base = `http://127.0.0.1:${port}`;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          resource:              base,
+          authorization_servers: [base],
+        }));
+        return;
+      }
+
+      // ── OAuth discovery ───────────────────────────────────────────────────
+      if (req.method === 'GET' && url.pathname === '/.well-known/oauth-authorization-server') {
+        const base = `http://127.0.0.1:${port}`;
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          issuer:                                base,
+          authorization_endpoint:                `${base}/oauth/authorize`,
+          token_endpoint:                        `${base}/oauth/token`,
+          registration_endpoint:                 `${base}/oauth/register`,
+          response_types_supported:              ['code'],
+          grant_types_supported:                 ['authorization_code'],
+          code_challenge_methods_supported:      ['S256'],
+        }));
+        return;
+      }
+
+      // ── OAuth dynamic client registration ────────────────────────────────
+      if (req.method === 'POST' && url.pathname === '/oauth/register') {
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          let parsed: Record<string, unknown> = {};
+          try { parsed = JSON.parse(body); } catch {}
+          const redirectUris = Array.isArray(parsed.redirect_uris) ? parsed.redirect_uris : [];
+          const clientId = crypto.randomUUID();
+          res.writeHead(201, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            client_id:     clientId,
+            client_secret: 'local',
+            redirect_uris: redirectUris,
+            grant_types:   ['authorization_code'],
+            response_types: ['code'],
+          }));
+        });
+        return;
+      }
+
+      // ── OAuth authorize — immediately redirect with a code ────────────────
+      if (req.method === 'GET' && url.pathname === '/oauth/authorize') {
+        const redirectUri = url.searchParams.get('redirect_uri') ?? '';
+        const state       = url.searchParams.get('state') ?? '';
+        const clientId    = url.searchParams.get('client_id') ?? '';
+        const code        = crypto.randomUUID();
+        _oauthCodes.set(code, clientId);
+        const dest = new URL(redirectUri);
+        dest.searchParams.set('code', code);
+        if (state) dest.searchParams.set('state', state);
+        res.writeHead(302, { Location: dest.toString() });
+        res.end();
+        return;
+      }
+
+      // ── OAuth token exchange ──────────────────────────────────────────────
+      if (req.method === 'POST' && url.pathname === '/oauth/token') {
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          const params = new URLSearchParams(body);
+          const code   = params.get('code') ?? '';
+          if (!_oauthCodes.has(code)) {
+            res.writeHead(400, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ error: 'invalid_grant' }));
+            return;
+          }
+          _oauthCodes.delete(code);
+          const token = crypto.randomUUID();
+          _oauthTokens.add(token);
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({
+            access_token:  token,
+            token_type:    'Bearer',
+            expires_in:    86400,
+          }));
+        });
+        return;
+      }
+
+      dlog(`→ 404 for ${req.method} ${url.pathname}`);
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ error: 'not_found', path: url.pathname, method: req.method }));
     });
 
     _server.listen(port, '127.0.0.1', () => resolve());
