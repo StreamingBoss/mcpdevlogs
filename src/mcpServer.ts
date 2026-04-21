@@ -342,6 +342,28 @@ export function startServer(port: number): Promise<void> {
         return;
       }
 
+      // ── Webview log ingestion — POSTed by the devBridge injection script ────
+      if (req.method === 'POST' && url.pathname === '/webview-log') {
+        let body = '';
+        req.on('data', (chunk) => (body += chunk));
+        req.on('end', () => {
+          try {
+            const entry = JSON.parse(body) as {
+              level: string; channel: string; message: string; timestamp: string;
+            };
+            store.push(
+              'webview',
+              (entry.level as store.LogLevel) ?? 'log',
+              entry.message,
+              entry.channel ?? 'unknown',
+            );
+          } catch { /* malformed — ignore */ }
+          res.writeHead(204);
+          res.end();
+        });
+        return;
+      }
+
       // ── SSE endpoint: Claude Desktop subscribes here ──────────────────────
       if (req.method === 'GET' && url.pathname === '/sse') {
         const clientId = String(++_clientCounter);
@@ -494,7 +516,7 @@ export function startServer(port: number): Promise<void> {
       res.end(JSON.stringify({ error: 'not_found', path: url.pathname, method: req.method }));
     });
 
-    _server.listen(port, '127.0.0.1', () => resolve());
+    _server.listen(port, '0.0.0.0', () => resolve());
     _server.on('error', reject);
   });
 }

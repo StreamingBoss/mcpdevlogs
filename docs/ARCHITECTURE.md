@@ -43,6 +43,14 @@ flowchart LR
         WV --> STORE
     end
 
+    subgraph ext["Third-party Extension Host / Webview"]
+        EH["extension host fetch()"]
+        WVB["webview fetch() (injected bridge)"]
+    end
+
+    EH -- "POST /webview-log" --> server
+    WVB -- "POST /webview-log" --> server
+
     subgraph server["mcpServer  :3939"]
         OAUTH["OAuth endpoints\n/oauth/* + /.well-known/*"]
         SSE["GET /sse\nSSE stream (legacy)"]
@@ -265,6 +273,33 @@ flowchart TD
 **Temp file path conversion:** PowerShell runs on the Windows host and cannot write to a bare Linux path like `/tmp/foo.png`. `captureWsl()` translates the Linux path to a Windows UNC path using `wslpath -w` (e.g. `\\wsl.localhost\Ubuntu\tmp\foo.png`) before passing it to PowerShell. The PNG is then read back from the original Linux path on the WSL side.
 
 `checkAvailability()` performs a dry-run (no file written) and returns which OS tool will be used — useful for clients to call before attempting a capture on a headless CI machine. On WSL it checks that `powershell.exe` is on the PATH rather than looking for `scrot`.
+
+---
+
+## HTTP log ingestion — `POST /webview-log`
+
+Third-party VS Code extensions that run in a **separate Extension Host process** cannot rely on the console patch in `logCollector` (which only affects the process DevLogs MCP activates in). For these extensions the server exposes a plain HTTP ingestion endpoint:
+
+```
+POST /webview-log
+Content-Type: application/json
+
+{ "level": "log"|"info"|"warn"|"error"|"debug",
+  "channel": "<string>",
+  "message": "<string>",
+  "timestamp": "<ISO 8601>" }
+```
+
+The endpoint responds `204 No Content`. Malformed bodies are silently discarded.
+
+**Use cases:**
+
+| Caller | Mechanism |
+|--------|-----------|
+| Extension host (Node.js) | `fetch(endpoint, { method: 'POST', … })` — no dependency on DevLogs MCP source |
+| Webview (browser JS) | Same `fetch` call, injected as a `<script>` tag in the webview HTML |
+
+**WSL2 networking:** The server binds to `0.0.0.0` (not `127.0.0.1`) so the Windows-side webview renderer can POST to it. From the webview, `vscode.env.asExternalUri` may resolve to `127.0.0.1` (Windows loopback), which does **not** reach the WSL server. The caller must substitute the WSL VM's routable IP (e.g. via `hostname -I`) instead. See the README integration guide for copy-paste code.
 
 ---
 

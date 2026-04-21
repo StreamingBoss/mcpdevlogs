@@ -191,24 +191,155 @@ On **WSL**, the extension detects WSL automatically (via `WSL_DISTRO_NAME` or `/
 
 ---
 
-## Capturing Webview logs
+## Capturing logs from your own VS Code extension
 
-By default, browser-side `console.*` calls inside webview panels are **not** visible to VS Code.
-To forward them, inject the bridge script at the top of your webview HTML:
+DevLogs MCP captures output channels and the Extension Host console **of the same VS Code process it runs in**. If your extension runs in a different Extension Host process (the usual case when you are developing and debugging it in the Extension Development Host window), its logs will not appear automatically.
+
+There are two separate log sources to handle: **extension host code** (TypeScript/Node.js) and **webview panels** (browser-side JavaScript). Both route logs to DevLogs MCP via HTTP POST to port 3939.
+
+> DevLogs MCP ≥ 0.2.0 binds the HTTP server to `0.0.0.0` so the webview renderer on the Windows host can reach it when running under WSL2.
+
+---
+
+### 1 — Extension host logs
+
+Call the `/webview-log` endpoint directly from your extension host code using Node.js `fetch` (available from Node 18 / VS Code 1.82+):
 
 ```typescript
-import { getInjectionScript, registerWebviewPanel } from './webviewBridge';
+// devbridge.ts  — copy this file into your extension
+import { execSync } from 'child_process';
+import * as vscode from 'vscode';
 
-const html = `<!DOCTYPE html><html><head>
-  <script>${getInjectionScript()}</script>
-</head><body>...</body></html>`;
+let _endpoint: string | null = null;
 
-panel.webview.html = html;
-context.subscriptions.push(registerWebviewPanel(panel, 'my-panel-id'));
+/** Call once in activate(). Resolves and caches the devlogs-mcp endpoint. */
+export async function resolveEndpoint(): Promise<void> {
+  try {
+    const port = vscode.workspace.getConfiguration('devlogsMcp').get<number>('port', 3939);
+    const uri = vscode.Uri.parse(`http://127.0.0.1:${port}/webview-log`);
+    const external = await vscode.env.asExternalUri(uri);
+    let resolved = external.toString().replace(/\/$/, '');
+    // WSL2: asExternalUri returns 127.0.0.1 which the Windows-side webview can't
+    // reach.  Replace with the WSL VM's routable IP (requires server on 0.0.0.0).
+    if (resolved.includes('127.0.0.1') || resolved.includes('localhost')) {
+      try {
+        const ip = execSync('hostname -I', { timeout: 2000 }).toString().trim().split(' ')[0];
+        if (ip) { resolved = resolved.replace(/127\.0\.0\.1|localhost/, ip); }
+      } catch { /* non-WSL — keep original */ }
+    }
+    _endpoint = resolved;
+  } catch { /* devlogs-mcp not running — silent */ }
+}
+
+export function log(level: 'log'|'info'|'warn'|'error', channel: string, message: string): void {
+  if (!_endpoint) { return; }
+  void fetch(_endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ level, channel, message, timestamp: new Date().toISOString() }),
+  }).catch(() => {});
+}
 ```
 
-After this, `console.error('project stall')` inside the webview appears in the MCP log store
-under source `webview`, channel `my-panel-id`, and is queryable by any connected AI.
+In your `activate` function:
+
+```typescript
+import * as devbridge from './devbridge';
+
+export async function activate(context: vscode.ExtensionContext) {
+  void devbridge.resolveEndpoint();   // fire-and-forget; caches after first call
+  // …
+}
+```
+
+Then anywhere in your extension host code:
+
+```typescript
+devbridge.log('info',  'my-extension', 'Server started on port 8080');
+devbridge.log('error', 'my-extension', `Failed to parse manifest: ${err.message}`);
+```
+
+These appear in DevLogs under **source** `webview`, **channel** `my-extension`.
+
+---
+
+### 2 — Webview panel logs
+
+Browser-side `console.*` calls inside a webview are isolated from the Extension Host. Inject a small bridge script at the **top of `<head>`** that intercepts them and POSTs to the same `/webview-log` endpoint.
+
+#### Step 1 — Resolve the endpoint in the extension host
+
+Same `resolveEndpoint()` call as above. The resolved URL is then embedded into the webview HTML at build time.
+
+#### Step 2 — Inject the bridge script
+
+```typescript
+function buildWebviewHtml(endpoint: string | null, nonce: string): string {
+  const bridge = endpoint ? bridgeScript(endpoint, nonce) : '';
+  return `<!DOCTYPE html>
+<html>
+<head>
+  ${bridge}
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none';
+             connect-src *;
+             script-src 'nonce-${nonce}';" />
+</head>
+<body>...</body>
+</html>`;
+}
+
+function bridgeScript(endpoint: string, nonce: string): string {
+  const ep = JSON.stringify(endpoint);
+  // IMPORTANT: no \n or \t inside string literals — this HTML is often a
+  // backtick template literal and backslash escapes become real whitespace.
+  return `<script nonce="${nonce}">(function(){` +
+    `var ep=${ep};` +
+    `function send(l,a){try{` +
+    `  var m=Array.prototype.slice.call(a).map(function(x){return typeof x==='string'?x:JSON.stringify(x);}).join(' ');` +
+    `  fetch(ep,{method:'POST',headers:{'Content-Type':'application/json'},` +
+    `    body:JSON.stringify({level:l,channel:'my-webview',message:m,timestamp:new Date().toISOString()})` +
+    `  }).catch(function(){});` +
+    `}catch(e){}}` +
+    `['log','info','warn','error','debug'].forEach(function(l){` +
+    `  var o=console[l].bind(console);` +
+    `  console[l]=function(){send(l,arguments);o.apply(console,arguments);};` +
+    `});` +
+    `window.addEventListener('error',function(e){` +
+    `  send('error',[e.message+' ('+e.filename+':'+e.lineno+')']);` +
+    `});` +
+    `window.addEventListener('unhandledrejection',function(e){` +
+    `  send('error',['Unhandled rejection: '+(e.reason&&e.reason.message?e.reason.message:String(e.reason))]);` +
+    `});` +
+    `})();</script>`;
+}
+```
+
+#### Step 3 — Rebuild HTML when the endpoint resolves
+
+`resolveEndpoint()` is async. Build the webview HTML once immediately (no bridge), then rebuild as soon as the endpoint is ready:
+
+```typescript
+let endpoint: string | null = null;
+panel.webview.html = buildWebviewHtml(null, generateNonce());
+
+void devbridge.resolveEndpoint().then(() => {
+  endpoint = devbridge.getEndpoint();   // add a getter to your devbridge.ts
+  if (endpoint) {
+    panel.webview.html = buildWebviewHtml(endpoint, generateNonce());
+  }
+});
+```
+
+#### CSP notes
+
+- `connect-src *` (or `connect-src http://YOUR_WSL_IP:3939`) must be present — the bridge uses `fetch`.
+- The bridge `<script>` tag **must carry the same nonce** as the CSP `script-src 'nonce-...'` directive. Without the nonce the browser will block the script silently.
+- If your CSP uses `'unsafe-inline'` instead of a nonce, omit the `nonce` attribute from the bridge tag.
+
+#### WSL2 note
+
+On WSL2, `vscode.env.asExternalUri` returns `http://127.0.0.1:PORT`. That URL points to the **Windows** loopback from the webview's perspective — not the WSL server. The `hostname -I` substitution in `resolveEndpoint()` above replaces it with the WSL VM's routable IP (e.g. `172.x.x.x`), which the Windows-side renderer can reach because DevLogs MCP binds to `0.0.0.0`.
 
 ---
 
