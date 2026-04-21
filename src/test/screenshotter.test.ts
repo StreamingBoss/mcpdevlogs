@@ -17,9 +17,15 @@ import { captureScreen, checkAvailability } from '../screenshotter';
 /** True when running in a headless CI environment. */
 const isCI = !!process.env.CI || !!process.env.GITHUB_ACTIONS;
 
+/** True when running inside WSL2 (Linux kernel with Microsoft signature). */
+const isWsl = os.platform() === 'linux' &&
+  (!!process.env.WSL_DISTRO_NAME ||
+   (() => { try { return require('fs').readFileSync('/proc/version', 'utf8').toLowerCase().includes('microsoft'); } catch { return false; } })());
+
 /** True on Linux without a display server (no DISPLAY or WAYLAND_DISPLAY). */
 const isHeadlessLinux =
   os.platform() === 'linux' &&
+  !isWsl &&
   !process.env.DISPLAY &&
   !process.env.WAYLAND_DISPLAY;
 
@@ -50,6 +56,25 @@ describe('screenshotter — checkAvailability', () => {
     if (os.platform() !== 'win32') return this.skip();
     const result = await checkAvailability();
     assert.strictEqual(result.available, true);
+  });
+
+  it('reports available on WSL when powershell.exe is on PATH', async function() {
+    if (!isWsl) return this.skip();
+    const result = await checkAvailability();
+    // powershell.exe is on PATH in a standard WSL2 install
+    assert.strictEqual(result.available, true,
+      `Expected available on WSL but got: ${result.reason ?? 'no reason'}`);
+  });
+
+  it('does not report "no tool found" on WSL (powershell.exe path is taken)', async function() {
+    if (!isWsl) return this.skip();
+    const result = await checkAvailability();
+    // The WSL branch checks for powershell.exe, not scrot/gnome-screenshot.
+    // If powershell.exe is on PATH the result must be available=true, not the
+    // "no screenshot tool found" Linux fallback message.
+    if (!result.available) {
+      assert.fail(`checkAvailability returned unavailable on WSL: ${result.reason}`);
+    }
   });
 });
 

@@ -140,6 +140,78 @@ describe('mcpServer — SSE endpoint', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
+describe('mcpServer — /webview-log endpoint', () => {
+  /** POST a JSON body to /webview-log and return the HTTP status code. */
+  function postWebviewLog(body: string, contentType = 'application/json'): Promise<number> {
+    return new Promise((resolve, reject) => {
+      const req = http.request(
+        { host: '127.0.0.1', port: TEST_PORT, path: '/webview-log', method: 'POST',
+          headers: { 'Content-Type': contentType, 'Content-Length': Buffer.byteLength(body) } },
+        (res) => resolve(res.statusCode ?? 0),
+      );
+      req.on('error', reject);
+      req.write(body);
+      req.end();
+    });
+  }
+
+  it('returns 204 for a well-formed log entry', async () => {
+    const status = await postWebviewLog(JSON.stringify({
+      level: 'log', channel: 'my-webview', message: 'hello from webview', timestamp: new Date().toISOString(),
+    }));
+    assert.strictEqual(status, 204);
+  });
+
+  it('stores the entry in the log buffer', async () => {
+    store.clear();
+    await postWebviewLog(JSON.stringify({
+      level: 'warn', channel: 'test-panel', message: 'bridge test message', timestamp: new Date().toISOString(),
+    }));
+    const entries = store.tail(1);
+    assert.strictEqual(entries.length, 1);
+    assert.strictEqual(entries[0].message, 'bridge test message');
+    assert.strictEqual(entries[0].channel, 'test-panel');
+    assert.strictEqual(entries[0].level,   'warn');
+    assert.strictEqual(entries[0].source,  'webview');
+  });
+
+  it('stores entries for all valid log levels', async () => {
+    store.clear();
+    const levels = ['log', 'info', 'warn', 'error', 'debug'] as const;
+    for (const level of levels) {
+      await postWebviewLog(JSON.stringify({ level, channel: 'ch', message: `msg-${level}`, timestamp: new Date().toISOString() }));
+    }
+    const entries = store.tail(5);
+    const storedLevels = entries.map((e) => e.level);
+    for (const level of levels) {
+      assert.ok(storedLevels.includes(level), `level ${level} should be stored`);
+    }
+  });
+
+  it('returns 204 and ignores a malformed body', async () => {
+    store.clear();
+    const status = await postWebviewLog('not json {{{');
+    assert.strictEqual(status, 204);
+    assert.strictEqual(store.tail(1).length, 0);
+  });
+
+  it('returns 204 and ignores a body with missing fields', async () => {
+    store.clear();
+    // Missing message and timestamp — store.push will still be called with defaults
+    const status = await postWebviewLog(JSON.stringify({ level: 'log', channel: 'ch' }));
+    assert.strictEqual(status, 204);
+  });
+
+  it('falls back to source "webview" regardless of channel', async () => {
+    store.clear();
+    await postWebviewLog(JSON.stringify({ level: 'log', channel: 'some-custom-channel', message: 'x', timestamp: new Date().toISOString() }));
+    const entries = store.tail(1);
+    assert.strictEqual(entries[0].source, 'webview');
+    assert.strictEqual(entries[0].channel, 'some-custom-channel');
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
 describe('mcpServer — tool execution (via logStore)', () => {
   /**
    * We test tool logic via the store directly here — end-to-end SSE round-trip
