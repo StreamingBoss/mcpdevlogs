@@ -92,6 +92,8 @@ GitHub Copilot in VS Code supports MCP servers via the **agent mode** configurat
 }
 ```
 
+> **WSL2:** Replace `127.0.0.1` with the WSL VM IP. In the Extension Development Host window, click the `⊕ MCP :3939` status bar item — it shows the correct address ready to copy.
+
 **3. Use it in Copilot Chat**
 
 Open the Copilot Chat panel (`Ctrl+Alt+I`), switch to **Agent mode** (the `@` icon → Agent), then ask:

@@ -230,6 +230,113 @@ async function executeTool(
   }
 }
 
+// ─── MCP initialize instructions ──────────────────────────────────────────────
+
+const _isWsl = Boolean(process.env['WSL_DISTRO_NAME']);
+
+const _INSTRUCTIONS = `\
+You are connected to DevLogs MCP running inside VS Code.
+
+## Two-window setup
+
+- **Main window**: where the developer writes code and uses the AI assistant (Claude Code, GitHub Copilot, or Claude Desktop). DevLogs MCP is STOPPED here to avoid a port conflict.
+- **Extension Development Host (EDH)**: the second VS Code window opened with F5. DevLogs MCP runs here; the MCP server is active on port 3939. All AI clients (Claude Code, Copilot, Claude Desktop) connect to this port.
+
+Before the user presses F5, confirm DevLogs MCP is stopped in the main window — the status bar must show "⊘ MCP off". If it shows "⊕ MCP :3939", ask the user to run "DevLogs MCP: Stop Server" first.
+
+For **GitHub Copilot** users: Copilot reads MCP servers from VS Code settings.json in the main window. Point it at the EDH server: add \`"github.copilot.chat.mcp.servers": { "devlogs-mcp": { "type": "sse", "url": "http://SERVER_ADDRESS:3939/sse" } }\` to settings.json, then switch Copilot Chat to Agent mode. SERVER_ADDRESS is 127.0.0.1 on non-WSL, or the WSL VM IP on WSL (shown in the EDH status bar item).
+
+## Log sources
+
+- output-channel  → VS Code Output panel channels
+- extension-host  → Node.js console.* calls in extension code
+- webview         → browser-side panel logs forwarded via HTTP
+
+## Tools — call proactively without being asked
+
+- list_channels + get_log_summary → start of any debugging session, to orient
+- get_log_tail → after the user applies a code change, to confirm it took effect
+- get_log_summary + get_logs (level: error) → when user reports an error or "it's not working"
+- get_log_tail + get_screen_screenshot → when user says "nothing happened"
+- get_log_tail → before declaring a fix successful, to verify no new errors
+- clear_logs → when the user wants a clean slate before a fresh test run
+
+Prefer get_log_summary for orientation, get_log_tail for recent events, get_logs with filters only for targeted searches.
+
+## Wiring the user's extension to forward logs
+
+Logs from extensions in the EDH are NOT captured automatically — they run in a separate process. Offer to add this bridge code when the user wants to see their extension's logs.
+
+### Step 1 — create src/devbridge.ts in their extension
+
+\`\`\`typescript
+// src/devbridge.ts
+import { execSync } from 'child_process';
+import * as vscode from 'vscode';
+
+let _endpoint: string | null = null;
+
+export function getEndpoint(): string | null { return _endpoint; }
+
+export function resolveEndpoint(): void {
+  const port = vscode.workspace.getConfiguration('devlogsMcp').get<number>('port', 3939);
+  let host = '127.0.0.1';
+  // WSL2: webview renderer runs on Windows and cannot reach 127.0.0.1 in WSL.
+  // Use the VM's routable IP instead (DevLogs MCP server binds to 0.0.0.0).
+  if (process.env['WSL_DISTRO_NAME']) {
+    try {
+      const ip = execSync('hostname -I', { timeout: 2000 }).toString().trim().split(' ')[0];
+      if (ip) { host = ip; }
+    } catch { /* keep 127.0.0.1 */ }
+  }
+  _endpoint = \`http://\${host}:\${port}/webview-log\`;
+}
+
+export function log(level: 'log'|'info'|'warn'|'error', channel: string, message: string): void {
+  if (!_endpoint) { return; }
+  void fetch(_endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ level, channel, message, timestamp: new Date().toISOString() }),
+  }).catch(() => {});
+}
+\`\`\`
+
+### Step 2 — call resolveEndpoint() in activate()
+
+\`\`\`typescript
+import * as devbridge from './devbridge';
+
+export async function activate(context: vscode.ExtensionContext) {
+  devbridge.resolveEndpoint(); // sync; safe to call before anything else
+  // ...
+}
+\`\`\`
+
+### Step 3 — log from anywhere in the extension
+
+\`\`\`typescript
+devbridge.log('info',  'my-extension', 'Server started on port 8080');
+devbridge.log('error', 'my-extension', \`Failed to parse manifest: \${err.message}\`);
+\`\`\`
+
+Entries appear in DevLogs under source "webview", channel = the second argument.
+
+${_isWsl
+  ? `## OS — WSL2 detected
+
+The devbridge.ts snippet above is already WSL-aware: it reads WSL_DISTRO_NAME and substitutes the WSL VM's routable IP via hostname -I. The user does not need to change anything.
+
+When showing MCP server URLs (e.g. for Claude Desktop config), use the WSL VM IP rather than 127.0.0.1. The correct address appears when the user clicks the "⊕ MCP :3939" status bar item in the EDH window.`
+  : `## OS — non-WSL (Linux / macOS / Windows)
+
+This instance is not running under WSL2. The devbridge.ts snippet uses 127.0.0.1 directly. The WSL branch is present but will never execute. The snippet is correct as-is.`}
+
+## Webview panel logs (browser-side)
+
+If the user's extension has webview panels, browser-side console.* calls need a separate inline bridge script injected at the top of the webview HTML. The endpoint to POST to is the same URL returned by devbridge.getEndpoint(). Ask the user whether they have webview panels before offering to add this.
+`;
+
 // ─── JSON-RPC handler ─────────────────────────────────────────────────────────
 
 async function handleRpc(req: McpRequest): Promise<McpResponse> {
@@ -244,6 +351,7 @@ async function handleRpc(req: McpRequest): Promise<McpResponse> {
             protocolVersion: '2024-11-05',
             capabilities: { tools: {} },
             serverInfo: { name: 'devlogs-mcp', version: '0.1.0' },
+            instructions: _INSTRUCTIONS,
           },
         };
 
