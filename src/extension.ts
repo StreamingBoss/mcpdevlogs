@@ -10,11 +10,34 @@
  * - Exposing `queryLogs` on the extension's exports for integration tests
  */
 
+import { execSync } from 'child_process';
 import * as vscode from 'vscode';
 import * as store from './logStore';
 import type { LogQuery, LogEntry } from './logStore';
 import * as collector from './logCollector';
 import * as mcp from './mcpServer';
+
+/**
+ * Resolve the routable host for the MCP server.
+ * On WSL2, `127.0.0.1` is unreachable from the Windows-side renderer/Claude Desktop.
+ * We substitute the WSL VM's IP (from `hostname -I`) so clients on Windows can connect.
+ */
+async function resolveServerHost(port: number): Promise<string> {
+  try {
+    const uri = vscode.Uri.parse(`http://127.0.0.1:${port}`);
+    const external = await vscode.env.asExternalUri(uri);
+    let host = external.authority; // "127.0.0.1:PORT" or "localhost:PORT"
+    if (host.includes('127.0.0.1') || host.includes('localhost')) {
+      try {
+        const ip = execSync('hostname -I', { timeout: 2000 }).toString().trim().split(' ')[0];
+        if (ip) { host = host.replace(/127\.0\.0\.1|localhost/, ip); }
+      } catch { /* non-WSL, keep original */ }
+    }
+    return host;
+  } catch {
+    return `127.0.0.1:${port}`;
+  }
+}
 
 /** Public API surface exposed via extension.exports (used by integration tests). */
 export interface DevLogsMcpApi {
@@ -25,6 +48,7 @@ export interface DevLogsMcpApi {
 }
 
 let _statusBar: vscode.StatusBarItem;
+let _serverHost = '127.0.0.1:3939'; // updated after activation resolves WSL IP
 
 export async function activate(context: vscode.ExtensionContext) {
   const cfg = vscode.workspace.getConfiguration('devlogsMcp');
@@ -60,6 +84,10 @@ export async function activate(context: vscode.ExtensionContext) {
   if (cfg.get<boolean>('autoStart') ?? true) {
     await startServer(cfg);
   }
+
+  // Resolve routable host (WSL2: substitutes VM IP for 127.0.0.1)
+  const port = cfg.get<number>('port') ?? 3939;
+  resolveServerHost(port).then(h => { _serverHost = h; }).catch(() => {});
 
   // Return the public API so integration tests and other extensions can call
   // queryLogs() without going through the MCP server.
@@ -125,13 +153,10 @@ function setStatus(state: 'running' | 'stopped' | 'error', port?: number) {
 }
 
 function showClaudeConfig() {
-  const cfg  = vscode.workspace.getConfiguration('devlogsMcp');
-  const port = cfg.get<number>('port') ?? 3939;
-
   const config = {
     mcpServers: {
       'devlogs-mcp': {
-        url: `http://127.0.0.1:${port}/sse`,
+        url: `http://${_serverHost}/sse`,
       },
     },
   };
@@ -143,10 +168,10 @@ function showClaudeConfig() {
     { enableScripts: false }
   );
 
-  panel.webview.html = getConfigWebviewHtml(config, port);
+  panel.webview.html = getConfigWebviewHtml(config, _serverHost);
 }
 
-function getConfigWebviewHtml(config: object, port: number): string {
+function getConfigWebviewHtml(config: object, serverHost: string): string {
   const json = JSON.stringify(config, null, 2);
   return `<!DOCTYPE html>
 <html lang="en">
@@ -195,7 +220,7 @@ const html = \`&lt;!DOCTYPE html&gt;
 &lt;/head&gt;...
 \`;</pre>
 
-  <p>Server is running at <strong>http://127.0.0.1:${port}</strong> — health check: <a>http://127.0.0.1:${port}/health</a></p>
+  <p>Server is running at <strong>http://${serverHost}</strong> — health check: <a>http://${serverHost}/health</a></p>
 </body>
 </html>`;
 }

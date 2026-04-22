@@ -1,0 +1,134 @@
+# CLAUDE.md — DevLogs MCP Extension
+
+## Build & Test Commands
+
+```bash
+npm run compile        # TypeScript → out/
+npm run watch          # incremental build
+npm run lint           # ESLint on src/
+npm run test           # unit tests (Mocha, no VS Code instance needed)
+npm run test:extension # full VS Code integration tests (slower)
+npm run test:all       # both suites
+npm run package        # build .vsix for distribution
+```
+
+**Deployed extension gotcha:** Changes to `src/` only affect `out/` after `npm run compile`. The *installed* extension at `~/.vscode-server/extensions/freetools.devlogs-mcp-0.2.0/out/` is a separate copy. After any change you want live in VS Code, run:
+
+```bash
+npm run compile && cp out/mcpServer.js ~/.vscode-server/extensions/freetools.devlogs-mcp-0.2.0/out/mcpServer.js
+```
+
+Then reload the VS Code window (`Ctrl+Shift+P` → *Developer: Reload Window*). The MCP server process is started by the extension host on activation, so a window reload is required to pick up the new binary.
+
+---
+
+## Architecture Overview
+
+```
+extension.ts       VS Code entry point — wires activation, commands, status bar
+logStore.ts        In-memory ring-buffer singleton (2000 entries default)
+logCollector.ts    Patches OutputChannel factory + console.* in the same process
+mcpServer.ts       HTTP server (:3939) — OAuth, SSE transport, Streamable HTTP transport, /webview-log
+screenshotter.ts   Cross-platform screen capture (macOS / Linux / WSL / Windows)
+webviewBridge.ts   postMessage-based webview bridge (same-extension use only)
+```
+
+Data always flows into `logStore`. The MCP server reads from it on every tool call (in-memory, synchronous).
+
+---
+
+## HTTP Server (`mcpServer.ts`)
+
+The server binds to **`0.0.0.0`** (not `127.0.0.1`). This is required for the webview renderer on the Windows host to reach the server when running under WSL2. Do not change this back to `127.0.0.1`.
+
+### Endpoints
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| `GET` | `/.well-known/oauth-protected-resource` | RFC 9728 — advertises auth server URL |
+| `GET` | `/.well-known/oauth-authorization-server` | RFC 8414 — discovery doc |
+| `POST` | `/oauth/register` | Dynamic client registration (RFC 7591) |
+| `GET` | `/oauth/authorize` | Auto-redirects to `redirect_uri` with a one-time code |
+| `POST` | `/oauth/token` | Exchanges code for bearer token |
+| `GET` | `/sse` | Legacy SSE transport (MCP 2024-11-05) — Claude Desktop / Copilot |
+| `POST` | `/message` | Legacy JSON-RPC POST for SSE clients |
+| `POST` | `/mcp` | Streamable HTTP transport (MCP 2025-03-26) — Claude Code VS Code extension |
+| `POST` | `/sse` (alias) | Same as `/mcp` — some clients POST to the configured SSE URL |
+| `POST` | `/webview-log` | HTTP log ingestion for third-party extensions and webviews (see below) |
+
+### `/webview-log` — third-party log ingestion
+
+This endpoint lets extensions in *other* Extension Host processes push logs into the DevLogs buffer. It accepts:
+
+```json
+{ "level": "log|info|warn|error|debug", "channel": "<string>", "message": "<string>", "timestamp": "<ISO 8601>" }
+```
+
+Returns `204`. Malformed bodies are silently ignored.
+
+**Why this exists:** The `logCollector` console patch only affects the process DevLogs MCP activates in. A separate extension's `console.log` calls are invisible to it. The HTTP endpoint is the cross-process bridge. See the README integration guide for copy-paste client code.
+
+### OAuth
+
+The OAuth flow is local-only and issues tokens automatically — no user credentials are involved. Tokens are random UUIDs stored in `_oauthTokens: Set<string>`. They expire after 24 h (`expires_in: 86400`); clients re-authenticate by repeating the full flow.
+
+---
+
+## WSL2 Specifics
+
+### Screenshot capture
+
+`screenshotter.ts` detects WSL via `WSL_DISTRO_NAME` env var or `/proc/version` containing "microsoft". On WSL it shells out to `powershell.exe` (the Windows host binary, available at `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe` and usually on PATH in standard WSL2).
+
+**DPI awareness is mandatory.** Before any `System.Windows.Forms` call the PowerShell script runs:
+
+```powershell
+Add-Type -TypeDefinition 'using System.Runtime.InteropServices; public class Win32DPI { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'
+[Win32DPI]::SetProcessDPIAware()
+```
+
+Without it, .NET returns logical coordinates (scaled) and `CopyFromScreen` captures only the top-left fraction of a HiDPI display.
+
+**Path translation.** PowerShell runs on Windows and cannot write to a bare Linux path like `/tmp/foo.png`. `captureWsl()` converts the Linux path to a Windows UNC path with `wslpath -w` (e.g. `\\wsl.localhost\Ubuntu\tmp\foo.png`) before passing it to PowerShell. The PNG is then read back from the original Linux path.
+
+### Webview-to-server networking
+
+In WSL2, VS Code webviews render on the Windows desktop. `vscode.env.asExternalUri` in the extension host returns `http://127.0.0.1:PORT` — a WSL-side loopback that the Windows renderer cannot reach.
+
+The correct URL for the webview to POST to is `http://<WSL_VM_IP>:PORT`. The WSL VM IP is obtained via `hostname -I | awk '{print $1}'` (changes on WSL restart, so resolve at activation time, not hardcode).
+
+This is already handled in the reference `devbridge.ts` snippet in the README. The server binding to `0.0.0.0` is the server-side requirement; the `hostname -I` substitution is the client-side requirement.
+
+---
+
+## logStore
+
+Singleton module. `push(source, level, message, channel?)` appends an entry and evicts the oldest when the buffer exceeds `_maxEntries`. The ID counter never resets (not even on `clear()`), so IDs are safe as cursor values.
+
+Sources: `'ext-host'`, `'output'`, `'webview'`. The `/webview-log` endpoint always uses source `'webview'`.
+
+---
+
+## MCP Tools
+
+| Tool | Implementation |
+|------|---------------|
+| `get_logs` | `store.query(…)` |
+| `get_log_tail` | `store.tail(n)` |
+| `get_log_summary` | `store.summary()` |
+| `clear_logs` | `store.clear()` |
+| `list_channels` | `store.query({ limit: 10000 })` + Set dedup |
+| `get_screen_screenshot` | `screenshotter.captureScreen(opts)` |
+| `get_screenshot_info` | `screenshotter.checkAvailability()` |
+
+`handleRpc()` is `async` only for the screenshot path; all log tools resolve synchronously.
+
+---
+
+## Testing
+
+Unit tests (`npm test`) run without a VS Code instance and complete in ~2 s. They cover `logStore`, `logCollector`, `mcpServer` HTTP/JSON-RPC, and `screenshotter` platform detection.
+
+Integration tests (`npm run test:extension`) launch a real Extension Host. Run these before publishing.
+
+The `/webview-log` endpoint is tested in `mcpServer.test.ts` — POST a valid body and verify the entry appears in `store.tail(1)`.

@@ -31,6 +31,22 @@ import * as os      from 'os';
 import * as path    from 'path';
 import * as fs      from 'fs';
 
+// ─── WSL detection ────────────────────────────────────────────────────────────
+
+/**
+ * True when running inside WSL. On WSL the Linux-side screen-capture tools
+ * (scrot/gnome-screenshot) cannot see the Windows desktop where VS Code is
+ * actually rendered, so we shell out to `powershell.exe` on the Windows host.
+ */
+function isWsl(): boolean {
+  if (process.env.WSL_DISTRO_NAME) return true;
+  try {
+    return fs.readFileSync('/proc/version', 'utf8').toLowerCase().includes('microsoft');
+  } catch {
+    return false;
+  }
+}
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export interface ScreenshotResult {
@@ -120,32 +136,69 @@ function captureLinux(outPath: string): Promise<void> {
 }
 
 /**
+ * Build the PowerShell script that captures the virtual screen (all monitors)
+ * and saves it to `winPath` (a Windows-formatted path).
+ */
+function powershellCaptureScript(winPath: string): string {
+  const safePath = winPath.replace(/'/g, "''");
+  // SetProcessDPIAware() must run before any Forms/Drawing API call, otherwise
+  // VirtualScreen returns DPI-scaled bounds (e.g. 2560x1440 instead of 3840x2160
+  // on a 4K monitor at 150% scaling) and the capture is blurry / partial.
+  return `
+Add-Type -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();' -Name DPI -Namespace Win32 -PassThru | Out-Null;
+[Win32.DPI]::SetProcessDPIAware() | Out-Null;
+Add-Type -AssemblyName System.Windows.Forms;
+Add-Type -AssemblyName System.Drawing;
+$bounds  = [System.Windows.Forms.SystemInformation]::VirtualScreen;
+$bmp     = New-Object System.Drawing.Bitmap($bounds.Width, $bounds.Height);
+$g       = [System.Drawing.Graphics]::FromImage($bmp);
+$g.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size);
+$bmp.Save('${safePath}', [System.Drawing.Imaging.ImageFormat]::Png);
+$g.Dispose(); $bmp.Dispose();
+`.trim();
+}
+
+/**
  * Windows — uses PowerShell with .NET System.Windows.Forms to capture the
  * primary screen.  No third-party tools required.
  */
 function captureWindows(outPath: string): Promise<void> {
-  // Escape the path for PowerShell single-quoted string
-  const safePath = outPath.replace(/'/g, "''");
-  const script = `
-Add-Type -AssemblyName System.Windows.Forms;
-Add-Type -AssemblyName System.Drawing;
-$screen  = [System.Windows.Forms.Screen]::PrimaryScreen;
-$bmp     = New-Object System.Drawing.Bitmap($screen.Bounds.Width, $screen.Bounds.Height);
-$g       = [System.Drawing.Graphics]::FromImage($bmp);
-$g.CopyFromScreen($screen.Bounds.Location, [System.Drawing.Point]::Empty, $screen.Bounds.Size);
-$bmp.Save('${safePath}');
-$g.Dispose(); $bmp.Dispose();
-`.trim();
-
+  const script = powershellCaptureScript(outPath);
   return new Promise((resolve, reject) => {
     execFile(
       'powershell',
       ['-NonInteractive', '-NoProfile', '-Command', script],
-      (err) => {
+      (err: Error | null) => {
         if (err) reject(new Error(`PowerShell screenshot failed: ${err.message}`));
         else resolve();
       },
     );
+  });
+}
+
+/**
+ * WSL — invoke `powershell.exe` on the Windows host to capture the real
+ * desktop, then read the PNG back from the Linux side. The output path is
+ * translated with `wslpath -w` so PowerShell can write to it via \\wsl.localhost.
+ */
+function captureWsl(outPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile('wslpath', ['-w', outPath], (err: Error | null, stdout: string) => {
+      if (err) {
+        reject(new Error(`wslpath failed: ${err.message}`));
+        return;
+      }
+      const winPath = stdout.trim();
+      const script  = powershellCaptureScript(winPath);
+      execFile(
+        'powershell.exe',
+        ['-NonInteractive', '-NoProfile', '-Command', script],
+        (err2: Error | null) => {
+          if (err2) reject(new Error(`powershell.exe screenshot failed: ${err2.message}`));
+          else resolve();
+        },
+      );
+    });
   });
 }
 
@@ -168,9 +221,10 @@ export async function captureScreen(opts: ScreenshotOptions = {}): Promise<Scree
 
   try {
     const p = platform();
-    if      (p === 'darwin') await captureMacOS(outPath, opts);
-    else if (p === 'linux')  await captureLinux(outPath);
-    else                     await captureWindows(outPath);
+    if      (p === 'darwin')         await captureMacOS(outPath, opts);
+    else if (p === 'linux' && isWsl()) await captureWsl(outPath);
+    else if (p === 'linux')          await captureLinux(outPath);
+    else                             await captureWindows(outPath);
 
     const buffer = fs.readFileSync(outPath);
     const data   = buffer.toString('base64');
@@ -207,6 +261,15 @@ export async function checkAvailability(): Promise<{ available: boolean; reason?
     if (p === 'darwin') {
       // screencapture is always available on macOS
       return { available: true };
+    }
+    if (p === 'linux' && isWsl()) {
+      // WSL: we shell out to powershell.exe on the Windows host
+      const found = await new Promise<boolean>((res) => {
+        execFile('which', ['powershell.exe'], (err: Error | null) => res(!err));
+      });
+      return found
+        ? { available: true }
+        : { available: false, reason: 'powershell.exe not found on PATH inside WSL' };
     }
     // Linux: check for at least one tool
     const tools = ['scrot', 'gnome-screenshot', 'import'];

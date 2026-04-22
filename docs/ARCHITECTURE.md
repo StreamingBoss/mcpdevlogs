@@ -43,17 +43,30 @@ flowchart LR
         WV --> STORE
     end
 
+    subgraph ext["Third-party Extension Host / Webview"]
+        EH["extension host fetch()"]
+        WVB["webview fetch() (injected bridge)"]
+    end
+
+    EH -- "POST /webview-log" --> server
+    WVB -- "POST /webview-log" --> server
+
     subgraph server["mcpServer  :3939"]
-        SSE["GET /sse\nSSE stream"]
-        POST["POST /message\nJSON-RPC 2.0"]
+        OAUTH["OAuth endpoints\n/oauth/* + /.well-known/*"]
+        SSE["GET /sse\nSSE stream (legacy)"]
+        POST["POST /message\nJSON-RPC 2.0 (legacy)"]
+        MCP["POST /mcp\nStreamable HTTP (2025-03-26)"]
         SCR["screenshotter\nOS screen capture"]
     end
 
     STORE --> server
     OS["OS screen\n(scrot / screencapture / PowerShell)"] --> SCR
-    CLIENT["Claude Desktop\n/ MCP client"] -- "subscribe" --> SSE
+    CLIENT["Claude Desktop\n/ GitHub Copilot"] -- "subscribe" --> SSE
     CLIENT -- "tool call" --> POST
     SSE -- "log/screenshot result" --> CLIENT
+    CC["Claude Code\n(VS Code extension)"] -- "OAuth" --> OAUTH
+    CC -- "tool call" --> MCP
+    MCP -- "JSON-RPC response" --> CC
 ```
 
 ---
@@ -150,9 +163,30 @@ immediately.  `stopCapture` restores the originals and sets `_active = false`.
 ## mcpServer
 
 The server implements the [MCP specification](https://modelcontextprotocol.io/specification)
-over HTTP + SSE, which is the transport used by Claude Desktop.
+over two transports and a built-in OAuth 2.0 authorization server.
 
-### Transport
+### OAuth 2.0 (local, no real auth)
+
+Newer MCP clients (Claude Code VS Code extension ≥ 2.1) require OAuth before
+connecting. The server satisfies this with a minimal, localhost-only OAuth
+implementation — no credentials are ever entered; tokens are random UUIDs
+issued automatically.
+
+| Endpoint | Purpose |
+|----------|---------|
+| `GET /.well-known/oauth-protected-resource[/sse]` | RFC 9728 resource metadata — advertises the auth server URL |
+| `GET /.well-known/oauth-authorization-server` | RFC 8414 discovery — lists `authorization_endpoint`, `token_endpoint`, `registration_endpoint` |
+| `POST /oauth/register` | RFC 7591 dynamic client registration — echoes `redirect_uris` back (required by MCP SDK) |
+| `GET /oauth/authorize` | Immediately redirects to `redirect_uri` with a one-time `code` |
+| `POST /oauth/token` | Exchanges the code for a bearer token (`expires_in: 86400`) |
+
+Issued tokens are stored in `_oauthTokens: Set<string>` for the lifetime of
+the server process. No refresh tokens are issued; clients simply re-authenticate
+when the token expires.
+
+### Transports
+
+#### Legacy SSE (MCP 2024-11-05) — Claude Desktop, GitHub Copilot
 
 ```mermaid
 sequenceDiagram
@@ -170,6 +204,28 @@ sequenceDiagram
 
 Each connected client gets a unique `clientId`.  The server maps client IDs
 to their open `ServerResponse` objects in `_clients: Map<string, SseClient>`.
+
+#### Streamable HTTP (MCP 2025-03-26) — Claude Code VS Code extension
+
+```mermaid
+sequenceDiagram
+    participant C as Claude Code
+    participant S as mcpServer (:3939)
+
+    note over C,S: OAuth flow completes first (see above)
+
+    loop Tool calls
+        C->>S: POST /mcp (JSON-RPC 2.0, Authorization: Bearer …)
+        alt Accept: text/event-stream
+            S-->>C: SSE frame: event: message\ndata: JSON-RPC response
+        else Accept: application/json
+            S-->>C: JSON-RPC response body
+        end
+    end
+```
+
+`POST /sse` is also accepted as an alias for `POST /mcp` because some clients
+derive the POST URL from the configured SSE endpoint URL.
 
 ### JSON-RPC dispatch
 
@@ -201,13 +257,49 @@ Note: `handleRpc()` is declared `async` to accommodate the screenshot capture pa
 flowchart TD
     CALL["captureScreen(opts)"] --> PLAT{Platform?}
     PLAT -- macOS --> MAC["screencapture -x -Dn out.png"]
-    PLAT -- Linux --> LIN["scrot / gnome-screenshot / import fallback chain"]
-    PLAT -- Windows --> WIN["PowerShell + .NET Forms.Screen"]
-    MAC & LIN & WIN --> READ["fs.readFile → base64 PNG"]
+    PLAT -- "Linux + WSL detected" --> WSL["wslpath -w tmpPath\npowershell.exe + .NET Forms.Screen\n(DPI-aware, captures Windows desktop)"]
+    PLAT -- "Linux (native)" --> LIN["scrot / gnome-screenshot / import fallback chain"]
+    PLAT -- Windows --> WIN["PowerShell + .NET Forms.Screen\n(DPI-aware)"]
+    MAC & WSL & LIN & WIN --> READ["fs.readFile → base64 PNG"]
     READ --> RET["ScreenshotResult\n{ data, mimeType, width, height, timestamp }"]
 ```
 
-`checkAvailability()` performs a dry-run (no file written) and returns which OS tool will be used — useful for clients to call before attempting a capture on a headless CI machine.
+**WSL detection:** `isWsl()` checks the `WSL_DISTRO_NAME` environment variable first, then falls back to reading `/proc/version` for "microsoft". When WSL is detected on Linux, `captureWsl()` is used instead of `captureLinux()`.
+
+**Why WSL needs special handling:** VS Code in a WSL remote session renders its UI on the Windows desktop, not on any Linux-side display. Linux tools like `scrot` can only capture a WSL-side X display (via WSLg or a third-party X server), so they would miss the VS Code window entirely. `captureWsl()` shells out to `powershell.exe` — the Windows host binary that is on the PATH in standard WSL2 installs — which captures the real Windows desktop via .NET `System.Windows.Forms`.
+
+**DPI awareness:** Both the WSL and Windows paths call `[Win32.DPI]::SetProcessDPIAware()` (via P/Invoke) before any `System.Windows.Forms` call. Without this, .NET returns DPI-scaled logical coordinates (e.g. 2560×1440 on a 4K display at 150% scaling) and `CopyFromScreen` captures only the top-left quarter of the screen. With it, `VirtualScreen` returns physical pixels and the full desktop is captured.
+
+**Temp file path conversion:** PowerShell runs on the Windows host and cannot write to a bare Linux path like `/tmp/foo.png`. `captureWsl()` translates the Linux path to a Windows UNC path using `wslpath -w` (e.g. `\\wsl.localhost\Ubuntu\tmp\foo.png`) before passing it to PowerShell. The PNG is then read back from the original Linux path on the WSL side.
+
+`checkAvailability()` performs a dry-run (no file written) and returns which OS tool will be used — useful for clients to call before attempting a capture on a headless CI machine. On WSL it checks that `powershell.exe` is on the PATH rather than looking for `scrot`.
+
+---
+
+## HTTP log ingestion — `POST /webview-log`
+
+Third-party VS Code extensions that run in a **separate Extension Host process** cannot rely on the console patch in `logCollector` (which only affects the process DevLogs MCP activates in). For these extensions the server exposes a plain HTTP ingestion endpoint:
+
+```
+POST /webview-log
+Content-Type: application/json
+
+{ "level": "log"|"info"|"warn"|"error"|"debug",
+  "channel": "<string>",
+  "message": "<string>",
+  "timestamp": "<ISO 8601>" }
+```
+
+The endpoint responds `204 No Content`. Malformed bodies are silently discarded.
+
+**Use cases:**
+
+| Caller | Mechanism |
+|--------|-----------|
+| Extension host (Node.js) | `fetch(endpoint, { method: 'POST', … })` — no dependency on DevLogs MCP source |
+| Webview (browser JS) | Same `fetch` call, injected as a `<script>` tag in the webview HTML |
+
+**WSL2 networking:** The server binds to `0.0.0.0` (not `127.0.0.1`) so the Windows-side webview renderer can POST to it. From the webview, `vscode.env.asExternalUri` may resolve to `127.0.0.1` (Windows loopback), which does **not** reach the WSL server. The caller must substitute the WSL VM's routable IP (e.g. via `hostname -I`) instead. See the README integration guide for copy-paste code.
 
 ---
 

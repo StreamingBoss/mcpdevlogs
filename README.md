@@ -92,6 +92,8 @@ GitHub Copilot in VS Code supports MCP servers via the **agent mode** configurat
 }
 ```
 
+> **WSL2:** Replace `127.0.0.1` with the WSL VM IP. In the Extension Development Host window, click the `⊕ MCP :3939` status bar item — it shows the correct address ready to copy.
+
 **3. Use it in Copilot Chat**
 
 Open the Copilot Chat panel (`Ctrl+Alt+I`), switch to **Agent mode** (the `@` icon → Agent), then ask:
@@ -101,6 +103,36 @@ Open the Copilot Chat panel (`Ctrl+Alt+I`), switch to **Agent mode** (the `@` ic
 Copilot will call `get_logs` or `get_log_summary` automatically when your question implies log access.
 
 > **Note:** MCP support in GitHub Copilot requires VS Code ≥ 1.99 and the GitHub Copilot Chat extension ≥ 0.26. If you don't see Agent mode, update both.
+
+---
+
+### Claude Code (VS Code extension)
+
+The Claude Code extension supports MCP servers directly — no Claude Desktop required.
+
+**1. Create or edit `.mcp.json`** in your workspace root:
+
+```json
+{
+  "mcpServers": {
+    "devlogs-mcp": {
+      "type": "sse",
+      "url": "http://127.0.0.1:3939/sse"
+    }
+  }
+}
+```
+
+**2. Authenticate once**
+
+The first time Claude Code connects it will open a browser window and ask you to click **Authenticate**. Because the server is local, the auth flow completes immediately — no credentials are entered. This uses the OAuth 2.0 flow built into the server (dynamic client registration + automatic token issuance).
+
+**3. Use it in chat**
+
+The tools appear automatically. Ask Claude Code:
+*"Are there any errors in my VS Code logs?"*
+
+> **Note:** Requires Claude Code extension ≥ 2.1 and a workspace with `.mcp.json` present.
 
 ---
 
@@ -140,12 +172,15 @@ The claude.ai web interface supports MCP via the **Claude Desktop connector** �
 | OS | Tool used |
 |----|-----------|
 | macOS | `screencapture` (built-in) |
-| Linux | `scrot`, `gnome-screenshot`, or ImageMagick `import` (first found) |
+| Linux (native) | `scrot`, `gnome-screenshot`, or ImageMagick `import` (first found) |
+| Linux (WSL) | `powershell.exe` on the Windows host — captures the real Windows desktop |
 | Windows | PowerShell + .NET `System.Windows.Forms` |
 
 On **macOS 10.15+** the process needs the *Screen Recording* permission. VS Code will have this if you have ever shared your screen from it — otherwise macOS will prompt on first use.
 
-On **Linux** without a display server (headless CI), `get_screenshot_info` will tell you the capture is unavailable before you attempt it.
+On **Linux (native)** without a display server (headless CI), `get_screenshot_info` will tell you the capture is unavailable before you attempt it.
+
+On **WSL**, the extension detects WSL automatically (via `WSL_DISTRO_NAME` or `/proc/version`) and captures via `powershell.exe` rather than a Linux tool. This is necessary because VS Code renders on the Windows desktop — Linux tools like `scrot` can only see the WSL-side X display (if any), not the VS Code window. The capture is DPI-aware, so 4K monitors at 150% scaling return physical pixels (e.g. 3840×2160) rather than logical ones.
 
 ### Example prompts
 
@@ -158,24 +193,164 @@ On **Linux** without a display server (headless CI), `get_screenshot_info` will 
 
 ---
 
-## Capturing Webview logs
+## Capturing logs from your own VS Code extension
 
-By default, browser-side `console.*` calls inside webview panels are **not** visible to VS Code.
-To forward them, inject the bridge script at the top of your webview HTML:
+When you develop a VS Code extension you work with two windows at once:
+
+- **Main window** — where you write and edit code. DevLogs MCP is **not running** here (it has not been launched yet, or you have stopped it with *DevLogs MCP: Stop Server*). If you are using the Claude Code extension, verify it is authenticated and connected: type `/mcp` in the Claude chat panel and confirm `devlogs-mcp` appears as connected. If it does not appear or shows as disconnected:
+  1. Make sure the Extension Development Host is already open (press **F5** first — the MCP server must be running before Claude can connect).
+  2. Check that `.mcp.json` exists in your workspace root with the correct URL. In the Extension Development Host window, click the `⊕ MCP :3939` status bar item to copy the ready-to-use snippet.
+  3. On first connection Claude will open a browser window for OAuth — click **Authenticate** to complete it. After that the connection is cached and subsequent sessions connect automatically.
+- **Extension Development Host** — the second VS Code window that opens when you press **F5** (or *Run Extension*). DevLogs MCP starts here, the MCP server is active (status bar shows `⊕ MCP :3939`), and your AI assistant connects to it.
+
+Because these are separate processes, `console.log` calls and output channels from other extensions running in the Extension Development Host are not captured automatically unless they forward logs via HTTP. You need to forward them explicitly via HTTP POST to the MCP server running in the Extension Development Host.
+
+> Before pressing **F5**, make sure DevLogs MCP is **stopped** in the main window — otherwise both windows will try to bind port 3939 and the second one will fail. Run *DevLogs MCP: Stop Server* in the main window first, or set `devlogsMcp.autoStart` to `false` in your user settings.
+
+There are two separate log sources to handle: **extension host code** (TypeScript/Node.js) and **webview panels** (browser-side JavaScript). Both route logs to DevLogs MCP via HTTP POST to port 3939.
+
+> DevLogs MCP ≥ 0.2.0 binds the HTTP server to `0.0.0.0` so the webview renderer on the Windows host can reach it when running under WSL2.
+
+---
+
+### 1 — Extension host logs
+
+Call the `/webview-log` endpoint directly from your extension host code using Node.js `fetch` (available from Node 18 / VS Code 1.82+):
 
 ```typescript
-import { getInjectionScript, registerWebviewPanel } from './webviewBridge';
+// devbridge.ts  — copy this file into your extension
+import { execSync } from 'child_process';
+import * as vscode from 'vscode';
 
-const html = `<!DOCTYPE html><html><head>
-  <script>${getInjectionScript()}</script>
-</head><body>...</body></html>`;
+let _endpoint: string | null = null;
 
-panel.webview.html = html;
-context.subscriptions.push(registerWebviewPanel(panel, 'my-panel-id'));
+export function getEndpoint(): string | null { return _endpoint; }
+
+/** Call once in activate(). Resolves and caches the devlogs-mcp endpoint. */
+export function resolveEndpoint(): void {
+  const port = vscode.workspace.getConfiguration('devlogsMcp').get<number>('port', 3939);
+  let host = '127.0.0.1';
+  // WSL2: webview renderer runs on Windows and can't reach 127.0.0.1 in WSL.
+  // Use the VM's routable IP instead (the server binds to 0.0.0.0).
+  if (process.env['WSL_DISTRO_NAME']) {
+    try {
+      const ip = execSync('hostname -I', { timeout: 2000 }).toString().trim().split(' ')[0];
+      if (ip) { host = ip; }
+    } catch { /* keep 127.0.0.1 */ }
+  }
+  _endpoint = `http://${host}:${port}/webview-log`;
+}
+
+export function log(level: 'log'|'info'|'warn'|'error', channel: string, message: string): void {
+  if (!_endpoint) { return; }
+  void fetch(_endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ level, channel, message, timestamp: new Date().toISOString() }),
+  }).catch(() => {});
+}
 ```
 
-After this, `console.error('project stall')` inside the webview appears in the MCP log store
-under source `webview`, channel `my-panel-id`, and is queryable by any connected AI.
+In your `activate` function:
+
+```typescript
+import * as devbridge from './devbridge';
+
+export async function activate(context: vscode.ExtensionContext) {
+  devbridge.resolveEndpoint();   // sync; caches on first call
+  // …
+}
+```
+
+Then anywhere in your extension host code:
+
+```typescript
+devbridge.log('info',  'my-extension', 'Server started on port 8080');
+devbridge.log('error', 'my-extension', `Failed to parse manifest: ${err.message}`);
+```
+
+These appear in DevLogs under **source** `webview`, **channel** `my-extension`.
+
+---
+
+### 2 — Webview panel logs
+
+Browser-side `console.*` calls inside a webview are isolated from the Extension Host. Inject a small bridge script at the **top of `<head>`** that intercepts them and POSTs to the same `/webview-log` endpoint.
+
+#### Step 1 — Resolve the endpoint in the extension host
+
+Same `resolveEndpoint()` call as above. The resolved URL is then embedded into the webview HTML at build time.
+
+#### Step 2 — Inject the bridge script
+
+```typescript
+function buildWebviewHtml(endpoint: string | null, nonce: string): string {
+  const bridge = endpoint ? bridgeScript(endpoint, nonce) : '';
+  return `<!DOCTYPE html>
+<html>
+<head>
+  ${bridge}
+  <meta http-equiv="Content-Security-Policy"
+    content="default-src 'none';
+             connect-src *;
+             script-src 'nonce-${nonce}';" />
+</head>
+<body>...</body>
+</html>`;
+}
+
+function bridgeScript(endpoint: string, nonce: string): string {
+  const ep = JSON.stringify(endpoint);
+  // IMPORTANT: no \n or \t inside string literals — this HTML is often a
+  // backtick template literal and backslash escapes become real whitespace.
+  return `<script nonce="${nonce}">(function(){` +
+    `var ep=${ep};` +
+    `function send(l,a){try{` +
+    `  var m=Array.prototype.slice.call(a).map(function(x){return typeof x==='string'?x:JSON.stringify(x);}).join(' ');` +
+    `  fetch(ep,{method:'POST',headers:{'Content-Type':'application/json'},` +
+    `    body:JSON.stringify({level:l,channel:'my-webview',message:m,timestamp:new Date().toISOString()})` +
+    `  }).catch(function(){});` +
+    `}catch(e){}}` +
+    `['log','info','warn','error','debug'].forEach(function(l){` +
+    `  var o=console[l].bind(console);` +
+    `  console[l]=function(){send(l,arguments);o.apply(console,arguments);};` +
+    `});` +
+    `window.addEventListener('error',function(e){` +
+    `  send('error',[e.message+' ('+e.filename+':'+e.lineno+')']);` +
+    `});` +
+    `window.addEventListener('unhandledrejection',function(e){` +
+    `  send('error',['Unhandled rejection: '+(e.reason&&e.reason.message?e.reason.message:String(e.reason))]);` +
+    `});` +
+    `})();</script>`;
+}
+```
+
+#### Step 3 — Build the webview HTML with the resolved endpoint
+
+`resolveEndpoint()` runs synchronously in `activate()`, so by the time you create a webview panel the endpoint is already cached:
+
+```typescript
+const endpoint = devbridge.getEndpoint();
+panel.webview.html = buildWebviewHtml(endpoint, generateNonce());
+```
+
+If you create the panel in `activate()` itself (before `resolveEndpoint()` has run), call `resolveEndpoint()` first:
+
+```typescript
+devbridge.resolveEndpoint();
+const endpoint = devbridge.getEndpoint();
+panel.webview.html = buildWebviewHtml(endpoint, generateNonce());
+```
+
+#### CSP notes
+
+- `connect-src *` (or `connect-src http://YOUR_WSL_IP:3939`) must be present — the bridge uses `fetch`.
+- The bridge `<script>` tag **must carry the same nonce** as the CSP `script-src 'nonce-...'` directive. Without the nonce the browser will block the script silently.
+- If your CSP uses `'unsafe-inline'` instead of a nonce, omit the `nonce` attribute from the bridge tag.
+
+#### WSL2 note
+
+On WSL2, `vscode.env.asExternalUri` returns `http://127.0.0.1:PORT`. That URL points to the **Windows** loopback from the webview's perspective — not the WSL server. The `hostname -I` substitution in `resolveEndpoint()` above replaces it with the WSL VM's routable IP (e.g. `172.x.x.x`), which the Windows-side renderer can reach because DevLogs MCP binds to `0.0.0.0`.
 
 ---
 
@@ -204,6 +379,9 @@ under source `webview`, channel `my-panel-id`, and is queryable by any connected
 
 ## Troubleshooting
 
+**Claude Code shows "SDK auth failed" or "Error POSTing to endpoint"**
+Make sure you are running extension version ≥ 0.2.0 — earlier builds did not include the OAuth server. After updating, reload the VS Code window (`Ctrl+Shift+P` → *Developer: Reload Window*) and click **Reconnect** in the MCP servers panel.
+
 **Status bar shows `⊕ MCP error`**
 Port 3939 is already in use. Change `devlogsMcp.port` in settings to another value (e.g. `3940`) and update your AI config to match.
 
@@ -219,8 +397,11 @@ Confirm you called both `getInjectionScript()` in the HTML *and* `registerWebvie
 **`get_screen_screenshot` fails on macOS**
 Go to *System Settings → Privacy & Security → Screen Recording* and enable it for VS Code (or your terminal if running the extension in development).
 
-**`get_screen_screenshot` fails on Linux**
+**`get_screen_screenshot` fails on Linux (native)**
 Run `get_screenshot_info` first. If it says no tool is available, install scrot: `sudo apt install scrot`. On a headless machine the capture is not possible by design.
+
+**`get_screen_screenshot` fails on WSL**
+The extension expects `powershell.exe` to be on the WSL PATH. On a standard WSL2 install it is at `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe` and is symlinked into PATH automatically. If `get_screenshot_info` reports it unavailable, check that `/mnt/c/Windows/System32/WindowsPowerShell/v1.0/` is in your `$PATH`, or that Windows PowerShell is installed on the host.
 
 ---
 
