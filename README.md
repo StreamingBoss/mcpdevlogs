@@ -193,7 +193,17 @@ On **WSL**, the extension detects WSL automatically (via `WSL_DISTRO_NAME` or `/
 
 ## Capturing logs from your own VS Code extension
 
-DevLogs MCP captures output channels and the Extension Host console **of the same VS Code process it runs in**. If your extension runs in a different Extension Host process (the usual case when you are developing and debugging it in the Extension Development Host window), its logs will not appear automatically.
+When you develop a VS Code extension you work with two windows at once:
+
+- **Main window** — where you write and edit code. DevLogs MCP is **not running** here (it has not been launched yet, or you have stopped it with *DevLogs MCP: Stop Server*). If you are using the Claude Code extension, verify it is authenticated and connected: type `/mcp` in the Claude chat panel and confirm `devlogs-mcp` appears as connected. If it does not appear or shows as disconnected:
+  1. Make sure the Extension Development Host is already open (press **F5** first — the MCP server must be running before Claude can connect).
+  2. Check that `.mcp.json` exists in your workspace root with the correct URL. In the Extension Development Host window, click the `⊕ MCP :3939` status bar item to copy the ready-to-use snippet.
+  3. On first connection Claude will open a browser window for OAuth — click **Authenticate** to complete it. After that the connection is cached and subsequent sessions connect automatically.
+- **Extension Development Host** — the second VS Code window that opens when you press **F5** (or *Run Extension*). DevLogs MCP starts here, the MCP server is active (status bar shows `⊕ MCP :3939`), and your AI assistant connects to it.
+
+Because these are separate processes, `console.log` calls and output channels from other extensions running in the Extension Development Host are not captured automatically unless they forward logs via HTTP. You need to forward them explicitly via HTTP POST to the MCP server running in the Extension Development Host.
+
+> Before pressing **F5**, make sure DevLogs MCP is **stopped** in the main window — otherwise both windows will try to bind port 3939 and the second one will fail. Run *DevLogs MCP: Stop Server* in the main window first, or set `devlogsMcp.autoStart` to `false` in your user settings.
 
 There are two separate log sources to handle: **extension host code** (TypeScript/Node.js) and **webview panels** (browser-side JavaScript). Both route logs to DevLogs MCP via HTTP POST to port 3939.
 
@@ -212,23 +222,21 @@ import * as vscode from 'vscode';
 
 let _endpoint: string | null = null;
 
+export function getEndpoint(): string | null { return _endpoint; }
+
 /** Call once in activate(). Resolves and caches the devlogs-mcp endpoint. */
-export async function resolveEndpoint(): Promise<void> {
-  try {
-    const port = vscode.workspace.getConfiguration('devlogsMcp').get<number>('port', 3939);
-    const uri = vscode.Uri.parse(`http://127.0.0.1:${port}/webview-log`);
-    const external = await vscode.env.asExternalUri(uri);
-    let resolved = external.toString().replace(/\/$/, '');
-    // WSL2: asExternalUri returns 127.0.0.1 which the Windows-side webview can't
-    // reach.  Replace with the WSL VM's routable IP (requires server on 0.0.0.0).
-    if (resolved.includes('127.0.0.1') || resolved.includes('localhost')) {
-      try {
-        const ip = execSync('hostname -I', { timeout: 2000 }).toString().trim().split(' ')[0];
-        if (ip) { resolved = resolved.replace(/127\.0\.0\.1|localhost/, ip); }
-      } catch { /* non-WSL — keep original */ }
-    }
-    _endpoint = resolved;
-  } catch { /* devlogs-mcp not running — silent */ }
+export function resolveEndpoint(): void {
+  const port = vscode.workspace.getConfiguration('devlogsMcp').get<number>('port', 3939);
+  let host = '127.0.0.1';
+  // WSL2: webview renderer runs on Windows and can't reach 127.0.0.1 in WSL.
+  // Use the VM's routable IP instead (the server binds to 0.0.0.0).
+  if (process.env['WSL_DISTRO_NAME']) {
+    try {
+      const ip = execSync('hostname -I', { timeout: 2000 }).toString().trim().split(' ')[0];
+      if (ip) { host = ip; }
+    } catch { /* keep 127.0.0.1 */ }
+  }
+  _endpoint = `http://${host}:${port}/webview-log`;
 }
 
 export function log(level: 'log'|'info'|'warn'|'error', channel: string, message: string): void {
@@ -247,7 +255,7 @@ In your `activate` function:
 import * as devbridge from './devbridge';
 
 export async function activate(context: vscode.ExtensionContext) {
-  void devbridge.resolveEndpoint();   // fire-and-forget; caches after first call
+  devbridge.resolveEndpoint();   // sync; caches on first call
   // …
 }
 ```
@@ -315,20 +323,21 @@ function bridgeScript(endpoint: string, nonce: string): string {
 }
 ```
 
-#### Step 3 — Rebuild HTML when the endpoint resolves
+#### Step 3 — Build the webview HTML with the resolved endpoint
 
-`resolveEndpoint()` is async. Build the webview HTML once immediately (no bridge), then rebuild as soon as the endpoint is ready:
+`resolveEndpoint()` runs synchronously in `activate()`, so by the time you create a webview panel the endpoint is already cached:
 
 ```typescript
-let endpoint: string | null = null;
-panel.webview.html = buildWebviewHtml(null, generateNonce());
+const endpoint = devbridge.getEndpoint();
+panel.webview.html = buildWebviewHtml(endpoint, generateNonce());
+```
 
-void devbridge.resolveEndpoint().then(() => {
-  endpoint = devbridge.getEndpoint();   // add a getter to your devbridge.ts
-  if (endpoint) {
-    panel.webview.html = buildWebviewHtml(endpoint, generateNonce());
-  }
-});
+If you create the panel in `activate()` itself (before `resolveEndpoint()` has run), call `resolveEndpoint()` first:
+
+```typescript
+devbridge.resolveEndpoint();
+const endpoint = devbridge.getEndpoint();
+panel.webview.html = buildWebviewHtml(endpoint, generateNonce());
 ```
 
 #### CSP notes
