@@ -232,7 +232,9 @@ export function resolveEndpoint(): void {
   let host = '127.0.0.1';
   // WSL2: webview renderer runs on Windows and can't reach 127.0.0.1 in WSL.
   // Use the VM's routable IP instead (the server binds to 0.0.0.0).
-  if (process.env['WSL_DISTRO_NAME']) {
+  const isWsl = !!process.env['WSL_DISTRO_NAME'] ||
+    (() => { try { return require('fs').readFileSync('/proc/version', 'utf8').toLowerCase().includes('microsoft'); } catch { return false; } })();
+  if (isWsl) {
     try {
       const ip = execSync('hostname -I', { timeout: 2000 }).toString().trim().split(' ')[0];
       if (ip) { host = ip; }
@@ -374,6 +376,22 @@ On WSL2, `vscode.env.asExternalUri` returns `http://127.0.0.1:PORT`. That URL po
 | `DevLogs MCP: Stop Server` | Stop the MCP server |
 | `DevLogs MCP: Show Claude Desktop Config` | Open the config snippet panel |
 | `DevLogs MCP: Clear Log Buffer` | Discard all buffered log entries |
+
+---
+
+## Security
+
+The MCP server binds to `0.0.0.0` (all network interfaces) rather than `127.0.0.1`. This is required for WSL2 users — the webview renderer runs on Windows and cannot reach a WSL-only loopback address.
+
+**What this means in practice:** the server is reachable from other machines on the same local network, not just your own machine. The OAuth layer provides a first line of defence — any client must complete an OAuth flow before it can call any tool. However, because the auth flow is automatic (no real credentials), a sophisticated attacker on the same network who knows your port could obtain a token and query your logs.
+
+**If this concerns you:**
+
+- Set `devlogsMcp.port` to a non-default value so the port is not trivially guessable.
+- Use your OS firewall to block inbound connections on port 3939 from external interfaces (`ufw deny 3939` on Ubuntu, Windows Defender Firewall on Windows).
+- If you are not on WSL, you can patch `mcpServer.ts` to bind to `127.0.0.1` — this restricts access to your machine only but breaks the webview bridge on WSL2.
+
+This extension is a **local development tool**. It should not be run on a shared or public-facing machine.
 
 ---
 

@@ -93,11 +93,15 @@ Without it, .NET returns logical coordinates (scaled) and `CopyFromScreen` captu
 
 ### Webview-to-server networking
 
-In WSL2, VS Code webviews render on the Windows desktop. `vscode.env.asExternalUri` in the extension host returns `http://127.0.0.1:PORT` — a WSL-side loopback that the Windows renderer cannot reach.
+In WSL2, VS Code webviews render on the Windows desktop. `127.0.0.1` from Windows points to the Windows loopback, not the WSL server — so the webview cannot POST to `http://127.0.0.1:3939`.
 
-The correct URL for the webview to POST to is `http://<WSL_VM_IP>:PORT`. The WSL VM IP is obtained via `hostname -I | awk '{print $1}'` (changes on WSL restart, so resolve at activation time, not hardcode).
+Do **not** use `vscode.env.asExternalUri` to resolve this — it returns `127.0.0.1` unchanged in a local WSL session, which is still wrong.
 
-This is already handled in the reference `devbridge.ts` snippet in the README. The server binding to `0.0.0.0` is the server-side requirement; the `hostname -I` substitution is the client-side requirement.
+The correct approach: detect WSL via `WSL_DISTRO_NAME` env var (or `/proc/version` as fallback), then get the VM's routable IP with `execSync('hostname -I')`. Build the URL directly. This is synchronous and runs at activation time. The VM IP changes on WSL restart, so never hardcode it.
+
+Server-side requirement: bind to `0.0.0.0` (not `127.0.0.1`) — devlogs-mcp ≥ 0.2.0 does this.
+
+Client-side requirement: use the `hostname -I` IP in the URL — the reference `devbridge.ts` snippet in the README does this.
 
 ---
 

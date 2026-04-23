@@ -299,7 +299,7 @@ The endpoint responds `204 No Content`. Malformed bodies are silently discarded.
 | Extension host (Node.js) | `fetch(endpoint, { method: 'POST', … })` — no dependency on DevLogs MCP source |
 | Webview (browser JS) | Same `fetch` call, injected as a `<script>` tag in the webview HTML |
 
-**WSL2 networking:** The server binds to `0.0.0.0` (not `127.0.0.1`) so the Windows-side webview renderer can POST to it. From the webview, `vscode.env.asExternalUri` may resolve to `127.0.0.1` (Windows loopback), which does **not** reach the WSL server. The caller must substitute the WSL VM's routable IP (e.g. via `hostname -I`) instead. See the README integration guide for copy-paste code.
+**WSL2 networking:** The server binds to `0.0.0.0` (not `127.0.0.1`) so the Windows-side webview renderer can POST to it. Do not use `vscode.env.asExternalUri` to resolve the URL — it returns `127.0.0.1` unchanged in a local WSL session, which the Windows renderer cannot reach. Instead, detect WSL via `WSL_DISTRO_NAME` (or `/proc/version`) and substitute the VM's routable IP obtained from `hostname -I`. See the README integration guide for copy-paste code.
 
 ---
 

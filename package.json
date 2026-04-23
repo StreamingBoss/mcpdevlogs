@@ -1,5 +1,6 @@
 {
   "name": "devlogs-mcp",
+  "icon": "images/icon.png",
   "displayName": "DevLogs MCP",
   "description": "Expose VS Code logs (Output channels, Extension Host, Webview) to Claude and other MCP-compatible AI assistants — no more copy-pasting from DevTools.",
   "version": "0.2.0",
@@ -12,17 +13,48 @@
   "bugs": {
     "url": "https://codeberg.org/FreeTools/mcpdevlogs/issues"
   },
-  "engines": { "vscode": "^1.85.0" },
-  "categories": ["Other", "Debuggers"],
-  "keywords": ["mcp", "claude", "ai", "logs", "devtools", "debugging", "model-context-protocol"],
-  "activationEvents": ["onStartupFinished"],
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Other",
+    "Debuggers"
+  ],
+  "keywords": [
+    "mcp",
+    "claude",
+    "ai",
+    "logs",
+    "devtools",
+    "debugging",
+    "model-context-protocol"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "main": "./out/extension.js",
   "contributes": {
     "commands": [
-      { "command": "devlogs-mcp.start",      "title": "DevLogs MCP: Start Server",              "icon": "$(radio-tower)" },
-      { "command": "devlogs-mcp.stop",       "title": "DevLogs MCP: Stop Server",               "icon": "$(circle-slash)" },
-      { "command": "devlogs-mcp.showConfig", "title": "DevLogs MCP: Show Claude Desktop Config","icon": "$(gear)" },
-      { "command": "devlogs-mcp.clearLogs",  "title": "DevLogs MCP: Clear Log Buffer",          "icon": "$(trash)" }
+      {
+        "command": "devlogs-mcp.start",
+        "title": "DevLogs MCP: Start Server",
+        "icon": "$(radio-tower)"
+      },
+      {
+        "command": "devlogs-mcp.stop",
+        "title": "DevLogs MCP: Stop Server",
+        "icon": "$(circle-slash)"
+      },
+      {
+        "command": "devlogs-mcp.showConfig",
+        "title": "DevLogs MCP: Show Claude Desktop Config",
+        "icon": "$(gear)"
+      },
+      {
+        "command": "devlogs-mcp.clearLogs",
+        "title": "DevLogs MCP: Clear Log Buffer",
+        "icon": "$(trash)"
+      }
     ],
     "configuration": {
       "title": "DevLogs MCP",
@@ -60,35 +92,35 @@
     }
   },
   "scripts": {
-    "vscode:prepublish":  "npm run compile",
-    "compile":            "tsc -p ./",
-    "watch":              "tsc -watch -p ./",
-    "lint":               "eslint src --ext ts",
-    "test":               "npm run compile && mocha --require ts-node/register --require src/test/vscode-mock.ts 'src/test/!(extension|runTests|vscode-mock).test.ts' --timeout 15000",
-    "test:watch":         "mocha --watch --require ts-node/register --require src/test/vscode-mock.ts 'src/test/!(extension|runTests|vscode-mock).test.ts'",
-    "test:extension":     "npm run compile && node ./out/test/runTests.js",
-    "test:all":           "npm test && npm run test:extension",
-    "package":            "vsce package --baseContentUrl https://codeberg.org/FreeTools/mcpdevlogs/raw/branch/main",
-    "publish":            "vsce publish"
+    "vscode:prepublish": "npm run compile",
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./",
+    "lint": "eslint src --ext ts",
+    "test": "npm run compile && mocha --require ts-node/register --require src/test/vscode-mock.ts 'src/test/!(extension|runTests|vscode-mock).test.ts' --timeout 15000",
+    "test:watch": "mocha --watch --require ts-node/register --require src/test/vscode-mock.ts 'src/test/!(extension|runTests|vscode-mock).test.ts'",
+    "test:extension": "npm run compile && node ./out/test/runTests.js",
+    "test:all": "npm test && npm run test:extension",
+    "package": "vsce package --baseContentUrl https://codeberg.org/FreeTools/mcpdevlogs/raw/branch/main",
+    "publish": "vsce publish"
   },
   "devDependencies": {
-    "@eslint/js":                  "^9.0.0",
-    "@types/glob":                 "^8.1.0",
-    "@types/mocha":                "^10.0.0",
-    "@types/node":                 "^20.0.0",
-    "@types/vscode":               "^1.85.0",
-    "@typescript-eslint/utils":    "^7.0.0",
-    "@vscode/test-electron":       "^2.3.0",
-    "@vscode/vsce":                "^2.24.0",
-    "glob":                        "^10.3.0",
-    "mocha":                       "^10.4.0",
-    "ts-node":                     "^10.9.0",
-    "typescript":                  "^5.3.0",
-    "typescript-eslint":           "^7.0.0"
+    "@eslint/js": "^9.0.0",
+    "@types/glob": "^8.1.0",
+    "@types/mocha": "^10.0.0",
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@typescript-eslint/utils": "^7.0.0",
+    "@vscode/test-electron": "^2.3.0",
+    "@vscode/vsce": "^3.9.1",
+    "glob": "^10.3.0",
+    "mocha": "^10.4.0",
+    "ts-node": "^10.9.0",
+    "typescript": "^5.3.0",
+    "typescript-eslint": "^7.0.0"
   },
   "dependencies": {
-    "@types/express":      "^4.17.21",
-    "express":             "^4.18.2",
-    "screenshot-desktop":  "^1.12.7"
+    "@types/express": "^4.17.21",
+    "express": "^4.18.2",
+    "screenshot-desktop": "^1.12.7"
   }
 }
