@@ -26,8 +26,8 @@ Your VS Code workspace
 Install from the VS Code Marketplace, or clone and press **F5** to run in development:
 
 ```bash
-git clone https://github.com/your-org/devlogs-mcp
-cd devlogs-mcp
+git clone https://codeberg.org/FreeTools/mcpdevlogs.git
+cd mcpdevlogs
 npm install
 npm run compile
 # Press F5 in VS Code
