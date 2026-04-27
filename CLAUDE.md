@@ -72,6 +72,49 @@ Returns `204`. Malformed bodies are silently ignored.
 
 The OAuth flow is local-only and issues tokens automatically — no user credentials are involved. Tokens are random UUIDs stored in `_oauthTokens: Set<string>`. They expire after 24 h (`expires_in: 86400`); clients re-authenticate by repeating the full flow.
 
+## Debugging with DevLogs MCP
+
+The **DevLogs MCP** extension (`freetools.devlogs-mcp`) exposes VS Code runtime logs as MCP tools. Use `mcp__devlogs-mcp__*` tools to inspect logs and take screenshots without asking the user to paste output.
+
+Implementation surface:
+- `src/extension.ts` wires activation, configuration, the status bar, and MCP server lifecycle.
+- `src/logCollector.ts` captures Output channels and the Extension Host console.
+- `src/webviewBridge.ts` forwards webview console output back to the extension host.
+- `src/mcpServer.ts` serves the MCP tools over HTTP and SSE.
+- `src/screenshotter.ts` handles screen capture.
+- `src/logStore.ts` stores the in-memory ring buffer.
+
+Workspace registration belongs in `.vscode/mcp.json` with a top-level `servers` object. Do not put MCP server definitions in `settings.json`.
+
+### Two-window setup (required)
+DevLogs MCP runs in the **Extension Development Host (EDH)** window (opened with F5), not the main window. The main window should show `Dev MCP off`; the EDH status bar shows `Dev MCP :3939` once the server is running. If the port is already in use, stop the server in the main window first.
+
+### Log channels
+
+| Source | Captured data | Notes |
+|---|---|---|
+| `output-channel` | Output channels created after capture starts | The `channel` field is the Output channel name |
+| `extension-host` | Node.js `console.*` from the extension host | The `channel` field is `ExtensionHost` |
+| `webview` | Browser-side console output from webviews | The `channel` field is the panel id passed to `registerWebviewPanel()` |
+
+The webview bridge injects a script from `getInjectionScript()` as the first `<script>` in the panel HTML. That script forwards console and unhandled error events back to the extension host via `vscode.postMessage`, where `logCollector.ingestWebviewLog()` stores them.
+
+### Proactive debugging workflow
+- **Start of session**: call `list_channels` + `get_log_summary` to see what is flowing.
+- **After a code change + reload**: call `get_log_tail` to confirm the change took effect and check for new errors.
+- **Webview or panel issues**: filter `get_logs` on `source: 'webview'`.
+- **Extension host or output channel issues**: filter `get_logs` on `source: 'extension-host'` or `source: 'output-channel'`.
+- **"Nothing happened"**: call `get_log_tail` + `get_screen_screenshot` together.
+
+### Non-obvious wiring details
+- `logCollector.startCapture()` monkey-patches `vscode.window.createOutputChannel` and `console.*`.
+- `webviewBridge.registerWebviewPanel()` listens for `__devlogs_mcp__` messages and writes them to the store.
+- The MCP server in `src/mcpServer.ts` exposes `get_logs`, `get_log_tail`, `get_log_summary`, `clear_logs`, `list_channels`, `get_screen_screenshot`, and `get_screenshot_info`.
+
+### Gotchas
+- The log buffer defaults to 2000 entries and is capped by `devlogsMcp.maxLogEntries`.
+- On WSL/remote, the extension resolves a routable server host automatically so webviews and external clients can connect.
+
 ---
 
 ## WSL2 Specifics

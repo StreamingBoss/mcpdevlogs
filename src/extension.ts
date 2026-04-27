@@ -198,9 +198,11 @@ function getConfigWebviewHtml(serverHost: string): string {
   <pre>${claudeDesktop}</pre>
   <p>Restart Claude Desktop after saving.</p>
 
-  <h3>GitHub Copilot — VS Code <span class="path">settings.json</span></h3>
-  <pre>"github.copilot.chat.mcp.servers": {
-  "devlogs-mcp": { "type": "sse", "url": "http://${serverHost}/sse" }
+  <h3>GitHub Copilot — VS Code <span class="path">.vscode/mcp.json</span></h3>
+  <pre>{
+  "servers": {
+    "devlogs-mcp": { "type": "sse", "url": "http://${serverHost}/sse" }
+  }
 }</pre>
 
   <h3>Available tools</h3>

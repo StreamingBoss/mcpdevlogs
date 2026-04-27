@@ -75,15 +75,15 @@ The tools (`get_logs`, `get_log_summary`, etc.) will appear in Claude's tool lis
 
 GitHub Copilot in VS Code supports MCP servers via the **agent mode** configuration introduced in VS Code 1.99.
 
-**1. Open your VS Code `settings.json`**
+**1. Open your workspace `.vscode/mcp.json`**
 
-`Ctrl+Shift+P` → *Preferences: Open User Settings (JSON)*
+`Ctrl+Shift+P` → *MCP: Open Workspace Folder MCP Configuration*
 
 **2. Register the MCP server**
 
 ```json
 {
-  "github.copilot.chat.mcp.servers": {
+  "servers": {
     "devlogs-mcp": {
       "type": "sse",
       "url": "http://127.0.0.1:3939/sse"
@@ -93,6 +93,8 @@ GitHub Copilot in VS Code supports MCP servers via the **agent mode** configurat
 ```
 
 > **WSL2:** Replace `127.0.0.1` with the WSL VM IP. In the Extension Development Host window, click the `⊕ MCP :3939` status bar item — it shows the correct address ready to copy.
+>
+> **Note:** VS Code uses `.vscode/mcp.json` for workspace MCP servers. `settings.json` does not support `github.copilot.chat.mcp.servers`.
 
 **3. Use it in Copilot Chat**
 
@@ -122,6 +124,8 @@ The Claude Code extension supports MCP servers directly — no Claude Desktop re
   }
 }
 ```
+
+This is the Claude Code workspace-root format. For GitHub Copilot in VS Code, use `.vscode/mcp.json` with a top-level `servers` object as shown above.
 
 **2. Authenticate once**
 
@@ -199,7 +203,7 @@ When you develop a VS Code extension you work with two windows at once:
 
 - **Main window** — where you write and edit code. DevLogs MCP is **not running** here (it has not been launched yet, or you have stopped it with *DevLogs MCP: Stop Server*). If you are using the Claude Code extension, verify it is authenticated and connected: type `/mcp` in the Claude chat panel and confirm `devlogs-mcp` appears as connected. If it does not appear or shows as disconnected:
   1. Make sure the Extension Development Host is already open (press **F5** first — the MCP server must be running before Claude can connect).
-  2. Check that `.mcp.json` exists in your workspace root with the correct URL. In the Extension Development Host window, click the `⊕ MCP :3939` status bar item to copy the ready-to-use snippet.
+  2. For VS Code/Copilot, check that `.vscode/mcp.json` exists in your workspace with the correct URL. In the Extension Development Host window, click the `⊕ MCP :3939` status bar item to copy the ready-to-use snippet.
   3. On first connection Claude will open a browser window for OAuth — click **Authenticate** to complete it. After that the connection is cached and subsequent sessions connect automatically.
 - **Extension Development Host** — the second VS Code window that opens when you press **F5** (or *Run Extension*). DevLogs MCP starts here, the MCP server is active (status bar shows `⊕ MCP :3939`), and your AI assistant connects to it.
 
