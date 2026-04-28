@@ -22,3 +22,10 @@ tsconfig.json
 CHANGELOG.md
 CONTRIBUTING.md
 docs/
+
+# Dev tooling and CI — not needed at runtime
+.gitignore
+CLAUDE.md
+.claude/**
+.forgejo/**
+publish

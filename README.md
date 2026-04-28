@@ -26,14 +26,24 @@ Your VS Code workspace
 Install from the VS Code Marketplace, or clone and press **F5** to run in development:
 
 ```bash
-git clone https://github.com/your-org/devlogs-mcp
-cd devlogs-mcp
+git clone https://codeberg.org/FreeTools/mcpdevlogs.git
+cd mcpdevlogs
 npm install
 npm run compile
 # Press F5 in VS Code
 ```
 
-The MCP server starts automatically on port `3939`. A status bar item `⊕ MCP :3939` confirms it is running.
+The MCP server starts automatically on port `3939`. The status bar item toggles the server: `⊘ MCP off` starts it, and `⊕ MCP :3939` stops it.
+
+---
+
+## Tested environments
+
+This extension has been tested on WSL with the Claude plugin and with the GitHub Copilot plugin for VS Code.
+
+As of today, other setups have not been tested, so some instructions may be wrong or incomplete. If you get stuck, ask your LLM to help you set up the extension and, if needed, give it access to the source code so it can inspect the implementation directly.
+
+We plan to test native Windows and native Linux setups soon.
 
 ---
 
@@ -62,7 +72,7 @@ Claude Desktop has native MCP support and is the simplest integration.
 }
 ```
 
-> Tip: click the `⊕ MCP :3939` status bar item — VS Code will show this snippet ready to copy.
+> Tip: use the `DevLogs MCP: Show Claude Config` command if you need this snippet. The status bar item starts and stops the server.
 
 **3. Restart Claude Desktop**
 
@@ -75,15 +85,15 @@ The tools (`get_logs`, `get_log_summary`, etc.) will appear in Claude's tool lis
 
 GitHub Copilot in VS Code supports MCP servers via the **agent mode** configuration introduced in VS Code 1.99.
 
-**1. Open your VS Code `settings.json`**
+**1. Open your workspace `.vscode/mcp.json`**
 
-`Ctrl+Shift+P` → *Preferences: Open User Settings (JSON)*
+`Ctrl+Shift+P` → *MCP: Open Workspace Folder MCP Configuration*
 
 **2. Register the MCP server**
 
 ```json
 {
-  "github.copilot.chat.mcp.servers": {
+  "servers": {
     "devlogs-mcp": {
       "type": "sse",
       "url": "http://127.0.0.1:3939/sse"
@@ -92,7 +102,9 @@ GitHub Copilot in VS Code supports MCP servers via the **agent mode** configurat
 }
 ```
 
-> **WSL2:** Replace `127.0.0.1` with the WSL VM IP. In the Extension Development Host window, click the `⊕ MCP :3939` status bar item — it shows the correct address ready to copy.
+> **WSL2:** Replace `127.0.0.1` with the WSL VM IP. In the Extension Development Host window, use `DevLogs MCP: Show Claude Config` if you need the address; the status bar item starts and stops the server.
+>
+> **Note:** VS Code uses `.vscode/mcp.json` for workspace MCP servers. `settings.json` does not support `github.copilot.chat.mcp.servers`.
 
 **3. Use it in Copilot Chat**
 
@@ -122,6 +134,8 @@ The Claude Code extension supports MCP servers directly — no Claude Desktop re
   }
 }
 ```
+
+This is the Claude Code workspace-root format. For GitHub Copilot in VS Code, use `.vscode/mcp.json` with a top-level `servers` object as shown above.
 
 **2. Authenticate once**
 
@@ -199,9 +213,9 @@ When you develop a VS Code extension you work with two windows at once:
 
 - **Main window** — where you write and edit code. DevLogs MCP is **not running** here (it has not been launched yet, or you have stopped it with *DevLogs MCP: Stop Server*). If you are using the Claude Code extension, verify it is authenticated and connected: type `/mcp` in the Claude chat panel and confirm `devlogs-mcp` appears as connected. If it does not appear or shows as disconnected:
   1. Make sure the Extension Development Host is already open (press **F5** first — the MCP server must be running before Claude can connect).
-  2. Check that `.mcp.json` exists in your workspace root with the correct URL. In the Extension Development Host window, click the `⊕ MCP :3939` status bar item to copy the ready-to-use snippet.
+  2. For VS Code/Copilot, check that `.vscode/mcp.json` exists in your workspace with the correct URL. In the Extension Development Host window, use `DevLogs MCP: Show Claude Config` to open the ready-to-use snippet.
   3. On first connection Claude will open a browser window for OAuth — click **Authenticate** to complete it. After that the connection is cached and subsequent sessions connect automatically.
-- **Extension Development Host** — the second VS Code window that opens when you press **F5** (or *Run Extension*). DevLogs MCP starts here, the MCP server is active (status bar shows `⊕ MCP :3939`), and your AI assistant connects to it.
+- **Extension Development Host** — the second VS Code window that opens when you press **F5** (or *Run Extension*). DevLogs MCP starts here, the MCP server is active when the status bar shows `⊕ MCP :3939`, and clicking the status bar toggles the server on and off.
 
 Because these are separate processes, `console.log` calls and output channels from other extensions running in the Extension Development Host are not captured automatically unless they forward logs via HTTP. You need to forward them explicitly via HTTP POST to the MCP server running in the Extension Development Host.
 
@@ -232,7 +246,9 @@ export function resolveEndpoint(): void {
   let host = '127.0.0.1';
   // WSL2: webview renderer runs on Windows and can't reach 127.0.0.1 in WSL.
   // Use the VM's routable IP instead (the server binds to 0.0.0.0).
-  if (process.env['WSL_DISTRO_NAME']) {
+  const isWsl = !!process.env['WSL_DISTRO_NAME'] ||
+    (() => { try { return require('fs').readFileSync('/proc/version', 'utf8').toLowerCase().includes('microsoft'); } catch { return false; } })();
+  if (isWsl) {
     try {
       const ip = execSync('hostname -I', { timeout: 2000 }).toString().trim().split(' ')[0];
       if (ip) { host = ip; }
@@ -377,6 +393,22 @@ On WSL2, `vscode.env.asExternalUri` returns `http://127.0.0.1:PORT`. That URL po
 
 ---
 
+## Security
+
+The MCP server binds to `0.0.0.0` (all network interfaces) rather than `127.0.0.1`. This is required for WSL2 users — the webview renderer runs on Windows and cannot reach a WSL-only loopback address.
+
+**What this means in practice:** the server is reachable from other machines on the same local network, not just your own machine. The OAuth layer provides a first line of defence — any client must complete an OAuth flow before it can call any tool. However, because the auth flow is automatic (no real credentials), a sophisticated attacker on the same network who knows your port could obtain a token and query your logs.
+
+**If this concerns you:**
+
+- Set `devlogsMcp.port` to a non-default value so the port is not trivially guessable.
+- Use your OS firewall to block inbound connections on port 3939 from external interfaces (`ufw deny 3939` on Ubuntu, Windows Defender Firewall on Windows).
+- If you are not on WSL, you can patch `mcpServer.ts` to bind to `127.0.0.1` — this restricts access to your machine only but breaks the webview bridge on WSL2.
+
+This extension is a **local development tool**. It should not be run on a shared or public-facing machine.
+
+---
+
 ## Troubleshooting
 
 **Claude Code shows "SDK auth failed" or "Error POSTing to endpoint"**
@@ -407,7 +439,8 @@ The extension expects `powershell.exe` to be on the WSL PATH. On a standard WSL2
 
 ## Contributing
 
-See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md). Issues and PRs welcome — this extension is designed to be useful for any VS Code extension developer.
+See [https://codeberg.org/FreeTools/mcpdevlogs/src/branch/main/docs/CONTRIBUTING.md](docs/CONTRIBUTING.md). Issues and PRs welcome — this extension is designed to be useful for any VS Code extension developer.
+
 
 ---
 

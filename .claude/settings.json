@@ -5,10 +5,14 @@
       "Read(//home/streamingboss/**)",
       "Bash(python3 -c \"import json,sys; d=json.load\\(sys.stdin\\); print\\(json.dumps\\({k:v for k,v in d.items\\(\\) if 'mcp' in k.lower\\(\\) or 'server' in k.lower\\(\\)}, indent=2\\)\\)\")",
       "Bash(node -e ' *)",
-      "Bash(grep -E \"^/home/streamingboss/code/mcpdevlogs/[^/]+$|^/home/streamingboss/code/mcpdevlogs/src/\")"
+      "Bash(grep -E \"^/home/streamingboss/code/mcpdevlogs/[^/]+$|^/home/streamingboss/code/mcpdevlogs/src/\")",
+      "Bash(npm install *)",
+      "Bash(nvm ls *)",
+      "Bash(nvm install *)",
+      "Bash(nvm use *)"
     ],
     "additionalDirectories": [
-      "/home/streamingboss/.vscode-server/extensions/freetools.devlogs-mcp-0.2.0/out",
+      "/home/streamingboss/.vscode-server/extensions/freetools.devlogs-mcp-0.3.0/out",
       "/tmp"
     ]
   }

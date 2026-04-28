@@ -12,10 +12,10 @@ npm run test:all       # both suites
 npm run package        # build .vsix for distribution
 ```
 
-**Deployed extension gotcha:** Changes to `src/` only affect `out/` after `npm run compile`. The *installed* extension at `~/.vscode-server/extensions/freetools.devlogs-mcp-0.2.0/out/` is a separate copy. After any change you want live in VS Code, run:
+**Deployed extension gotcha:** Changes to `src/` only affect `out/` after `npm run compile`. The *installed* extension at `~/.vscode-server/extensions/freetools.devlogs-mcp-0.3.0/out/` is a separate copy. After any change you want live in VS Code, run:
 
 ```bash
-npm run compile && cp out/mcpServer.js ~/.vscode-server/extensions/freetools.devlogs-mcp-0.2.0/out/mcpServer.js
+npm run compile && cp out/mcpServer.js ~/.vscode-server/extensions/freetools.devlogs-mcp-0.3.0/out/mcpServer.js
 ```
 
 Then reload the VS Code window (`Ctrl+Shift+P` → *Developer: Reload Window*). The MCP server process is started by the extension host on activation, so a window reload is required to pick up the new binary.
@@ -34,6 +34,8 @@ webviewBridge.ts   postMessage-based webview bridge (same-extension use only)
 ```
 
 Data always flows into `logStore`. The MCP server reads from it on every tool call (in-memory, synchronous).
+
+When editing user-facing documentation, describe the current behavior directly. Do not frame instructions as changes from a previous version unless you are writing the changelog.
 
 ---
 
@@ -72,6 +74,49 @@ Returns `204`. Malformed bodies are silently ignored.
 
 The OAuth flow is local-only and issues tokens automatically — no user credentials are involved. Tokens are random UUIDs stored in `_oauthTokens: Set<string>`. They expire after 24 h (`expires_in: 86400`); clients re-authenticate by repeating the full flow.
 
+## Debugging with DevLogs MCP
+
+The **DevLogs MCP** extension (`freetools.devlogs-mcp`) exposes VS Code runtime logs as MCP tools. Use `mcp__devlogs-mcp__*` tools to inspect logs and take screenshots without asking the user to paste output.
+
+Implementation surface:
+- `src/extension.ts` wires activation, configuration, the status bar, and MCP server lifecycle.
+- `src/logCollector.ts` captures Output channels and the Extension Host console.
+- `src/webviewBridge.ts` forwards webview console output back to the extension host.
+- `src/mcpServer.ts` serves the MCP tools over HTTP and SSE.
+- `src/screenshotter.ts` handles screen capture.
+- `src/logStore.ts` stores the in-memory ring buffer.
+
+Workspace registration belongs in `.vscode/mcp.json` with a top-level `servers` object. Do not put MCP server definitions in `settings.json`.
+
+### Two-window setup (required)
+DevLogs MCP runs in the **Extension Development Host (EDH)** window (opened with F5), not the main window. The main window should show `Dev MCP off`; the EDH status bar shows `Dev MCP :3939` once the server is running. Clicking the status bar toggles the server; use `DevLogs MCP: Show Claude Config` when you need the setup snippet. If the port is already in use, stop the server in the main window first.
+
+### Log channels
+
+| Source | Captured data | Notes |
+|---|---|---|
+| `output-channel` | Output channels created after capture starts | The `channel` field is the Output channel name |
+| `extension-host` | Node.js `console.*` from the extension host | The `channel` field is `ExtensionHost` |
+| `webview` | Browser-side console output from webviews | The `channel` field is the panel id passed to `registerWebviewPanel()` |
+
+The webview bridge injects a script from `getInjectionScript()` as the first `<script>` in the panel HTML. That script forwards console and unhandled error events back to the extension host via `vscode.postMessage`, where `logCollector.ingestWebviewLog()` stores them.
+
+### Proactive debugging workflow
+- **Start of session**: call `list_channels` + `get_log_summary` to see what is flowing.
+- **After a code change + reload**: call `get_log_tail` to confirm the change took effect and check for new errors.
+- **Webview or panel issues**: filter `get_logs` on `source: 'webview'`.
+- **Extension host or output channel issues**: filter `get_logs` on `source: 'extension-host'` or `source: 'output-channel'`.
+- **"Nothing happened"**: call `get_log_tail` + `get_screen_screenshot` together.
+
+### Non-obvious wiring details
+- `logCollector.startCapture()` monkey-patches `vscode.window.createOutputChannel` and `console.*`.
+- `webviewBridge.registerWebviewPanel()` listens for `__devlogs_mcp__` messages and writes them to the store.
+- The MCP server in `src/mcpServer.ts` exposes `get_logs`, `get_log_tail`, `get_log_summary`, `clear_logs`, `list_channels`, `get_screen_screenshot`, and `get_screenshot_info`.
+
+### Gotchas
+- The log buffer defaults to 2000 entries and is capped by `devlogsMcp.maxLogEntries`.
+- On WSL/remote, the extension resolves a routable server host automatically so webviews and external clients can connect.
+
 ---
 
 ## WSL2 Specifics
@@ -93,11 +138,15 @@ Without it, .NET returns logical coordinates (scaled) and `CopyFromScreen` captu
 
 ### Webview-to-server networking
 
-In WSL2, VS Code webviews render on the Windows desktop. `vscode.env.asExternalUri` in the extension host returns `http://127.0.0.1:PORT` — a WSL-side loopback that the Windows renderer cannot reach.
+In WSL2, VS Code webviews render on the Windows desktop. `127.0.0.1` from Windows points to the Windows loopback, not the WSL server — so the webview cannot POST to `http://127.0.0.1:3939`.
 
-The correct URL for the webview to POST to is `http://<WSL_VM_IP>:PORT`. The WSL VM IP is obtained via `hostname -I | awk '{print $1}'` (changes on WSL restart, so resolve at activation time, not hardcode).
+Do **not** use `vscode.env.asExternalUri` to resolve this — it returns `127.0.0.1` unchanged in a local WSL session, which is still wrong.
 
-This is already handled in the reference `devbridge.ts` snippet in the README. The server binding to `0.0.0.0` is the server-side requirement; the `hostname -I` substitution is the client-side requirement.
+The correct approach: detect WSL via `WSL_DISTRO_NAME` env var (or `/proc/version` as fallback), then get the VM's routable IP with `execSync('hostname -I')`. Build the URL directly. This is synchronous and runs at activation time. The VM IP changes on WSL restart, so never hardcode it.
+
+Server-side requirement: bind to `0.0.0.0` (not `127.0.0.1`) — devlogs-mcp ≥ 0.3.0 does this.
+
+Client-side requirement: use the `hostname -I` IP in the URL — the reference `devbridge.ts` snippet in the README does this.
 
 ---
 
