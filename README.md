@@ -439,7 +439,8 @@ The extension expects `powershell.exe` to be on the WSL PATH. On a standard WSL2
 
 ## Contributing
 
-See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md). Issues and PRs welcome — this extension is designed to be useful for any VS Code extension developer.
+See [https://codeberg.org/FreeTools/mcpdevlogs/src/branch/main/docs/CONTRIBUTING.md](docs/CONTRIBUTING.md). Issues and PRs welcome — this extension is designed to be useful for any VS Code extension developer.
+
 
 ---
 
