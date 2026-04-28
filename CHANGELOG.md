@@ -60,8 +60,8 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 - **`webviewBridge`** — browser-side injection script that forwards
   `console.*` calls and unhandled errors from webview panels to the store
   via `postMessage`.
-- Status bar item showing server state with one-click access to the Claude
-  Desktop config snippet.
+- Status bar item showing server state with one-click start/stop control;
+  Claude Desktop config snippet remains available from the command palette.
 - Commands: `Start Server`, `Stop Server`, `Show Claude Desktop Config`,
   `Clear Log Buffer`.
 - Settings: `port`, `maxLogEntries`, `captureOutputChannels`,

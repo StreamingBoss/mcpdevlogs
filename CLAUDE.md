@@ -35,6 +35,8 @@ webviewBridge.ts   postMessage-based webview bridge (same-extension use only)
 
 Data always flows into `logStore`. The MCP server reads from it on every tool call (in-memory, synchronous).
 
+When editing user-facing documentation, describe the current behavior directly. Do not frame instructions as changes from a previous version unless you are writing the changelog.
+
 ---
 
 ## HTTP Server (`mcpServer.ts`)
@@ -87,7 +89,7 @@ Implementation surface:
 Workspace registration belongs in `.vscode/mcp.json` with a top-level `servers` object. Do not put MCP server definitions in `settings.json`.
 
 ### Two-window setup (required)
-DevLogs MCP runs in the **Extension Development Host (EDH)** window (opened with F5), not the main window. The main window should show `Dev MCP off`; the EDH status bar shows `Dev MCP :3939` once the server is running. If the port is already in use, stop the server in the main window first.
+DevLogs MCP runs in the **Extension Development Host (EDH)** window (opened with F5), not the main window. The main window should show `Dev MCP off`; the EDH status bar shows `Dev MCP :3939` once the server is running. Clicking the status bar toggles the server; use `DevLogs MCP: Show Claude Config` when you need the setup snippet. If the port is already in use, stop the server in the main window first.
 
 ### Log channels
 

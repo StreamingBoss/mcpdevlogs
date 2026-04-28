@@ -246,6 +246,8 @@ Before the user presses F5, confirm DevLogs MCP is stopped in the main window â€
 
 For **GitHub Copilot** users: Copilot reads MCP servers from VS Code settings.json in the main window. Point it at the EDH server: add \`"github.copilot.chat.mcp.servers": { "devlogs-mcp": { "type": "sse", "url": "http://SERVER_ADDRESS:3939/sse" } }\` to settings.json, then switch Copilot Chat to Agent mode. SERVER_ADDRESS is 127.0.0.1 on non-WSL, or the WSL VM IP on WSL (shown in the EDH status bar item).
 
+The status bar item in the EDH toggles the server on click. Use "DevLogs MCP: Show Claude Config" from the command palette when the user needs the setup snippet.
+
 ## Log sources
 
 - output-channel  â†’ VS Code Output panel channels

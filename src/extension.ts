@@ -64,7 +64,7 @@ export async function activate(context: vscode.ExtensionContext) {
 
   // Status bar item
   _statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  _statusBar.command = 'devlogs-mcp.showConfig';
+  _statusBar.command = 'devlogs-mcp.toggleServer';
   context.subscriptions.push(_statusBar);
   setStatus('stopped');
 
@@ -73,6 +73,7 @@ export async function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('devlogs-mcp.start', () => startServer(cfg)),
     vscode.commands.registerCommand('devlogs-mcp.stop',  stopServer),
+    vscode.commands.registerCommand('devlogs-mcp.toggleServer', () => toggleServer(cfg)),
     vscode.commands.registerCommand('devlogs-mcp.showConfig', showClaudeConfig),
     vscode.commands.registerCommand('devlogs-mcp.clearLogs', () => {
       store.clear();
@@ -132,20 +133,28 @@ async function stopServer() {
   vscode.window.showInformationMessage('DevLogs MCP: server stopped.');
 }
 
+async function toggleServer(cfg: vscode.WorkspaceConfiguration) {
+  if (mcp.isRunning()) {
+    await stopServer();
+    return;
+  }
+  await startServer(cfg);
+}
+
 function setStatus(state: 'running' | 'stopped' | 'error', port?: number) {
   switch (state) {
     case 'running':
       _statusBar.text    = `$(radio-tower) Dev MCP :${port}`;
-      _statusBar.tooltip = `DevLogs MCP running on port ${port} — click for setup config`;
+      _statusBar.tooltip = `DevLogs MCP running on port ${port} — click to stop the server`;
       _statusBar.backgroundColor = undefined;
       break;
     case 'stopped':
       _statusBar.text    = `$(circle-slash) Dev MCP off`;
-      _statusBar.tooltip = 'DevLogs MCP stopped — click to see config';
+      _statusBar.tooltip = 'DevLogs MCP stopped — click to start the server';
       break;
     case 'error':
       _statusBar.text    = `$(error) Dev MCP error`;
-      _statusBar.tooltip = 'DevLogs MCP failed to start — port may be in use';
+      _statusBar.tooltip = 'DevLogs MCP failed to start — click to try again';
       _statusBar.backgroundColor = new vscode.ThemeColor('statusBarItem.errorBackground');
       break;
   }
