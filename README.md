@@ -37,6 +37,16 @@ The MCP server starts automatically on port `3939`. The status bar item toggles 
 
 ---
 
+## Tested environments
+
+This extension has been tested on WSL with the Claude plugin and with the GitHub Copilot plugin for VS Code.
+
+As of today, other setups have not been tested, so some instructions may be wrong or incomplete. If you get stuck, ask your LLM to help you set up the extension and, if needed, give it access to the source code so it can inspect the implementation directly.
+
+We plan to test native Windows and native Linux setups soon.
+
+---
+
 ## Connecting your AI assistant
 
 ### Claude Desktop
