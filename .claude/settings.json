@@ -12,7 +12,7 @@
       "Bash(nvm use *)"
     ],
     "additionalDirectories": [
-      "/home/streamingboss/.vscode-server/extensions/freetools.devlogs-mcp-0.3.0/out",
+      "/home/streamingboss/.vscode-server/extensions/freetools.devlogs-mcp-0.4.0/out",
       "/tmp"
     ]
   }

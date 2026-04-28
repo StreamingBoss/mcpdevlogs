@@ -12,10 +12,10 @@ npm run test:all       # both suites
 npm run package        # build .vsix for distribution
 ```
 
-**Deployed extension gotcha:** Changes to `src/` only affect `out/` after `npm run compile`. The *installed* extension at `~/.vscode-server/extensions/freetools.devlogs-mcp-0.3.0/out/` is a separate copy. After any change you want live in VS Code, run:
+**Deployed extension gotcha:** Changes to `src/` only affect `out/` after `npm run compile`. The *installed* extension at `~/.vscode-server/extensions/freetools.devlogs-mcp-0.4.0/out/` is a separate copy. After any change you want live in VS Code, run:
 
 ```bash
-npm run compile && cp out/mcpServer.js ~/.vscode-server/extensions/freetools.devlogs-mcp-0.3.0/out/mcpServer.js
+npm run compile && cp out/mcpServer.js ~/.vscode-server/extensions/freetools.devlogs-mcp-0.4.0/out/mcpServer.js
 ```
 
 Then reload the VS Code window (`Ctrl+Shift+P` → *Developer: Reload Window*). The MCP server process is started by the extension host on activation, so a window reload is required to pick up the new binary.
@@ -144,7 +144,7 @@ Do **not** use `vscode.env.asExternalUri` to resolve this — it returns `127.0.
 
 The correct approach: detect WSL via `WSL_DISTRO_NAME` env var (or `/proc/version` as fallback), then get the VM's routable IP with `execSync('hostname -I')`. Build the URL directly. This is synchronous and runs at activation time. The VM IP changes on WSL restart, so never hardcode it.
 
-Server-side requirement: bind to `0.0.0.0` (not `127.0.0.1`) — devlogs-mcp ≥ 0.3.0 does this.
+Server-side requirement: bind to `0.0.0.0` (not `127.0.0.1`) — devlogs-mcp ≥ 0.4.0 does this.
 
 Client-side requirement: use the `hostname -I` IP in the URL — the reference `devbridge.ts` snippet in the README does this.
 
